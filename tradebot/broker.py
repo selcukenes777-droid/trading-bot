@@ -61,6 +61,8 @@ class CoinbaseBroker:
                 f"Live trading needs {LIVE_CONFIRM_ENV}=yes in the environment as a safety switch."
             )
         key, secret = os.getenv("COINBASE_API_KEY"), os.getenv("COINBASE_API_SECRET")
+        if secret and "\\n" in secret:  # key pasted on one line with \n escapes (as in the downloaded JSON)
+            secret = secret.replace("\\n", "\n")
         if not key or not secret:
             raise RuntimeError("COINBASE_API_KEY and COINBASE_API_SECRET must be set for live mode.")
         from coinbase.rest import RESTClient  # imported lazily: not needed for paper mode

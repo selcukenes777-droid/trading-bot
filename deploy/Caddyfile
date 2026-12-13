@@ -1,0 +1,6 @@
+# Caddy gets a free HTTPS certificate for $DOMAIN automatically.
+{$DOMAIN} {
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy bot:8080
+}

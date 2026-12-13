@@ -1,0 +1,39 @@
+# Runs the bot + phone app, with Caddy in front for automatic HTTPS.
+# Both restart on their own after crashes and server reboots.
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TRADEBOT_TRUST_PROXY: "1"
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - bot_state:/app/state
+    expose:
+      - "8080"          # only reachable by Caddy, not directly from the internet
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [bot]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  bot_state:
+  caddy_data:
+  caddy_config:

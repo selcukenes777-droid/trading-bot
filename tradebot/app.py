@@ -39,6 +39,28 @@ STATIC = {
 }
 TOKEN_ENV = "TRADEBOT_APP_TOKEN"
 MIN_TOKEN_LEN = 12
+TRUST_PROXY_ENV = "TRADEBOT_TRUST_PROXY"  # set to 1 when behind Caddy/another reverse proxy
+MAX_FAILURES = 10  # wrong passwords per IP ...
+LOCKOUT_S = 15 * 60  # ... before that IP is locked out for 15 minutes
+
+
+class LoginGuard:
+    """Locks out an IP after too many wrong passwords."""
+
+    def __init__(self, max_failures: int = MAX_FAILURES, lockout_s: float = LOCKOUT_S):
+        self.max_failures, self.lockout_s = max_failures, lockout_s
+        self.lock = threading.Lock()
+        self.failures: dict[str, list[float]] = {}
+
+    def locked(self, ip: str) -> bool:
+        with self.lock:
+            recent = [t for t in self.failures.get(ip, []) if time.time() - t < self.lockout_s]
+            self.failures[ip] = recent
+            return len(recent) >= self.max_failures
+
+    def fail(self, ip: str) -> None:
+        with self.lock:
+            self.failures.setdefault(ip, []).append(time.time())
 
 
 class AppController:
@@ -155,7 +177,12 @@ class AppController:
         return asdict(self.agent.close_now(coin))
 
 
-def make_handler(ctrl: AppController, token: str):
+def make_handler(ctrl: AppController, token: str, guard: LoginGuard | None = None,
+                 trust_proxy: bool | None = None):
+    guard = guard or LoginGuard()
+    if trust_proxy is None:
+        trust_proxy = os.getenv(TRUST_PROXY_ENV, "") == "1"
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "tradebot"
 
@@ -178,11 +205,24 @@ def make_handler(ctrl: AppController, token: str):
         def _json(self, code: int, data) -> None:
             self._send(code, json.dumps(data).encode(), "application/json")
 
+        def _client_ip(self) -> str:
+            if trust_proxy:
+                fwd = self.headers.get("X-Forwarded-For", "")
+                if fwd:
+                    return fwd.split(",")[-1].strip()
+            return self.client_address[0]
+
         def _authed(self) -> bool:
+            ip = self._client_ip()
+            if guard.locked(ip):
+                self._json(429, {"error": "too many wrong passwords, try again in 15 minutes"})
+                return False
             header = self.headers.get("Authorization", "")
             given = header[7:] if header.startswith("Bearer ") else ""
             if given and hmac.compare_digest(given.encode(), token.encode()):
                 return True
+            guard.fail(ip)
+            log.warning("Wrong app password from %s", ip)
             time.sleep(1)  # slow down password guessing
             self._json(401, {"error": "wrong password"})
             return False
@@ -199,6 +239,9 @@ def make_handler(ctrl: AppController, token: str):
 
         def do_GET(self):
             path = self.path.split("?")[0]
+            if path == "/healthz":
+                self._json(200, {"ok": True})
+                return
             if path in STATIC:
                 name, ctype = STATIC[path]
                 self._send(200, (WEB_DIR / name).read_bytes(), ctype)
@@ -272,7 +315,7 @@ def serve(cfg: Config, host: str, port: int, run_bot: bool = True) -> None:
         threading.Thread(target=agent.run_forever, name="bot", daemon=True).start()
     server = ThreadingHTTPServer((host, port), make_handler(ctrl, token))
     log.info("App running on http://%s:%d (mode=%s)", host, port, cfg.mode)
-    if host not in ("127.0.0.1", "localhost"):
+    if host not in ("127.0.0.1", "localhost") and os.getenv(TRUST_PROXY_ENV) != "1":
         log.warning("App is reachable from other devices. Put it behind HTTPS (e.g. Tailscale or a reverse proxy).")
     try:
         server.serve_forever()

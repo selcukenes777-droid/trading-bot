@@ -23,7 +23,11 @@ Everything it decides is logged to `state/journal-<mode>.jsonl` (headlines, simu
 
 The news score and the "news tilt" in the simulation are simple models, not proof of an edge. Run it in paper mode for a few weeks and look at the journal before using real money.
 
-## Setup
+## Run it in the cloud 24/7
+
+See **[docs/DEPLOY.md](docs/DEPLOY.md)**: a step-by-step guide for a £5-a-month DigitalOcean server in London, with automatic restarts and HTTPS for the phone app.
+
+## Setup on your own computer
 
 ```bash
 git clone https://github.com/selcukenes777-droid/trading-bot.git
@@ -44,7 +48,7 @@ For terminal approvals set `approval.method: console` (only useful while you're 
 
 ### Coinbase API key (live mode only)
 
-Create a key at the Coinbase Developer Platform (portal.cdp.coinbase.com → API keys) with **View + Trade** permissions and the ECDSA signature type. Put the key name in `COINBASE_API_KEY` and the private key in `COINBASE_API_SECRET` (on one line, newlines written as `\n`).
+Create a key at the Coinbase Developer Platform (portal.cdp.coinbase.com → API keys) with **View + Trade** permissions only, and restrict it to your server's IP. From the downloaded `cdp_api_key.json`, put `name` in `COINBASE_API_KEY` and `privateKey` in `COINBASE_API_SECRET`, exactly as written in the file (one line, `\n` included).
 
 ## Phone app
 

@@ -149,3 +149,14 @@ def test_either_approver_first_answer_wins():
     app_appr.decide(app_appr.list_pending()[0]["id"], False)
     t.join(5)
     assert result["v"] is False
+
+
+def test_login_guard_locks_out_after_failures():
+    from tradebot.app import LoginGuard
+
+    g = LoginGuard(max_failures=3, lockout_s=60)
+    for _ in range(3):
+        assert not g.locked("1.2.3.4")
+        g.fail("1.2.3.4")
+    assert g.locked("1.2.3.4")
+    assert not g.locked("5.6.7.8")
