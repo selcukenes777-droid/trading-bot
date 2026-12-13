@@ -8,7 +8,7 @@ Every cycle (default: every 30 minutes) it:
 2. **Reads crypto news** from RSS feeds (CoinDesk, Cointelegraph, Decrypt by default) and scores each coin from -1 (bad news) to +1 (good news). Newer headlines count more.
 3. **Runs 5,000 Monte Carlo scenarios** for every coin with clearly positive news. It replays blocks of the coin's real hourly price moves from the last 30 days, adds a small, configurable tilt for the good news, and trades each scenario exactly as the bot would (take-profit, stop-loss, time limit, fees on both sides).
 4. **Picks the most profitable trade that is also likely**: it must clear a minimum chance of profit (default 55%), a minimum expected return after fees (0.3%), and a limit on how bad the worst 5% of scenarios are. The highest expected return wins.
-5. **Asks you first during the day** (08:00–22:00 UK time by default, BST/GMT handled). Telegram buttons or the terminal. No answer within 10 minutes means no trade. At night it trades on its own (you can turn that off).
+5. **Asks you first during the day** (08:00–22:00 UK time by default, BST/GMT handled), in the phone app, on Telegram, or in the terminal. No answer within 10 minutes means no trade. At night it trades on its own (you can turn that off).
 6. **Enforces hard risk limits**: total budget, size per trade, max open trades, a daily loss stop, and a cooldown per coin. The trade size is capped so that even a stop-loss with slippage stays within today's loss limit.
 
 Everything it decides is logged to `state/journal-<mode>.jsonl` (headlines, simulation numbers, approvals, fills).
@@ -45,6 +45,23 @@ For terminal approvals set `approval.method: console` (only useful while you're 
 ### Coinbase API key (live mode only)
 
 Create a key at the Coinbase Developer Platform (portal.cdp.coinbase.com → API keys) with **View + Trade** permissions and the ECDSA signature type. Put the key name in `COINBASE_API_KEY` and the private key in `COINBASE_API_SECRET` (on one line, newlines written as `\n`).
+
+## Phone app
+
+```bash
+python -m tradebot app      # runs the bot AND the app on http://127.0.0.1:8080
+```
+
+Set `TRADEBOT_APP_TOKEN` in `.env` to a long password first (`python3 -c "import secrets; print(secrets.token_urlsafe(24))"`).
+
+The app shows today's and all-time profit, open trades (with a **Sell now** button), closed trades, the latest news scores and 5,000-scenario results, and lets you **pause/resume** the bot and change budget, limits and daytime hours. During the day, trades waiting for your OK appear at the top with **Approve / Reject** buttons. If Telegram is also set up, you get asked in both places and the first answer wins.
+
+To use it on your phone, open it in the phone's browser and choose **Add to Home Screen**; it then opens like a normal app.
+
+- Bot on your own computer: install [Tailscale](https://tailscale.com) on the computer and phone, run `python -m tradebot app --host 0.0.0.0`, and open `http://<computer's tailscale name>:8080` on the phone. Don't open the port to the whole internet.
+- Bot on a cloud server: put it behind HTTPS (e.g. Caddy as a reverse proxy, or Tailscale) and keep the password long.
+
+Switching between paper and real money is deliberately **not** possible from the app; it can only be done in `config.yaml` on the machine. Settings changed in the app are saved in `state/settings.json` and override `config.yaml`.
 
 ## Usage
 
@@ -91,3 +108,4 @@ python -m pytest
 | `tradebot/approval.py` | daytime window, Telegram / console approval |
 | `tradebot/broker.py` | paper broker and Coinbase Advanced Trade broker |
 | `tradebot/agent.py` | the cycle that ties it together |
+| `tradebot/app.py`, `tradebot/web/` | phone app (API + installable web page) |

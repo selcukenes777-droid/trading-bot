@@ -1,0 +1,280 @@
+"""Phone-friendly web app: run the bot and control it from your browser.
+
+    TRADEBOT_APP_TOKEN=<long password> python -m tradebot app
+
+Runs the trading loop in the background and serves the app on
+http://127.0.0.1:8080. Open it on your phone and "Add to Home Screen" to
+install it like an app. Every API call needs the password (TRADEBOT_APP_TOKEN).
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import os
+import re
+import threading
+import time
+from collections import deque
+from dataclasses import asdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from .agent import Agent
+from .approval import AppApprover, is_daytime
+from .config import Config, apply_overrides, editable_values, save_overrides
+from .risk import utcnow
+
+log = logging.getLogger(__name__)
+
+WEB_DIR = Path(__file__).parent / "web"
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/sw.js": ("sw.js", "text/javascript"),
+    "/icon.svg": ("icon.svg", "image/svg+xml"),
+}
+TOKEN_ENV = "TRADEBOT_APP_TOKEN"
+MIN_TOKEN_LEN = 12
+
+
+class AppController:
+    """Everything the app can see and do, independent of HTTP (easy to test)."""
+
+    def __init__(self, cfg: Config, agent: Agent, app_approver: AppApprover):
+        self.cfg = cfg
+        self.agent = agent
+        self.approvals = app_approver
+        self._price_cache: dict[str, tuple[float, float]] = {}
+        self._balance_cache: tuple[float, dict | None] = (0.0, None)
+
+    def _price(self, product_id: str) -> float | None:
+        cached = self._price_cache.get(product_id)
+        if cached and time.time() - cached[0] < 30:
+            return cached[1]
+        try:
+            price = self.agent.broker.price(product_id)
+        except Exception:
+            return cached[1] if cached else None
+        self._price_cache[product_id] = (time.time(), price)
+        return price
+
+    def _balances(self) -> dict | None:
+        fn = getattr(self.agent.broker, "balances", None)
+        if fn is None:
+            return None
+        ts, cached = self._balance_cache
+        if time.time() - ts < 60:
+            return cached
+        try:
+            cached = fn()
+        except Exception as exc:
+            log.warning("Balance check failed: %s", exc)
+        self._balance_cache = (time.time(), cached)
+        return cached
+
+    def status(self) -> dict:
+        now = utcnow()
+        state, risk = self.agent.state, self.agent.risk
+        positions, prices = [], {}
+        for coin, p in list(state.positions.items()):
+            price = self._price(p.product_id)
+            if price is not None:
+                prices[coin] = price
+            value = p.size * price if price is not None else None
+            positions.append({
+                **asdict(p),
+                "price": price,
+                "value": value,
+                "pnl": value - p.cost if value is not None else None,
+                "pnl_pct": (value / p.cost - 1) * 100 if value is not None and p.cost else None,
+            })
+        closed = list(state.closed)
+        local = now.astimezone(ZoneInfo(self.cfg.approval.timezone))
+        return {
+            "mode": self.cfg.mode,
+            "quote": self.cfg.quote_currency,
+            "halted": state.halted,
+            "now_local": local.strftime("%a %d %b %H:%M %Z"),
+            "daytime": is_daytime(self.cfg.approval, now),
+            "approval_method": self.cfg.approval.method,
+            "last_cycle_at": self.agent.last_cycle_at,
+            "budget": self.cfg.risk.budget,
+            "invested": risk.invested(),
+            "realized_today": risk.realized_today(now),
+            "realized_total": sum(c.pnl for c in closed),
+            "todays_loss": risk.todays_loss(now, prices),
+            "max_daily_loss": self.cfg.risk.max_daily_loss,
+            "trades_total": len(closed),
+            "wins": sum(1 for c in closed if c.pnl > 0),
+            "positions": positions,
+            "balances": self._balances(),
+            "pending_approvals": self.approvals.list_pending(),
+        }
+
+    def trades(self, limit: int = 100) -> list[dict]:
+        return [asdict(c) for c in reversed(self.agent.state.closed[-limit:])]
+
+    def journal(self, event: str, limit: int = 40) -> list[dict]:
+        path = self.agent.journal_path
+        if not path.exists():
+            return []
+        out: deque = deque(maxlen=limit)
+        with path.open() as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if rec.get("event") == event:
+                    out.append(rec)
+        return list(reversed(out))
+
+    def settings(self) -> dict:
+        return editable_values(self.cfg)
+
+    def update_settings(self, changes: dict) -> dict:
+        apply_overrides(self.cfg, changes)
+        save_overrides(self.cfg, changes)
+        self.agent._journal("settings", changes=changes)
+        return self.settings()
+
+    def set_halted(self, halted: bool) -> None:
+        with self.agent.lock:
+            self.agent.state.halted = halted
+            self.agent._save()
+        self.agent._journal("halt" if halted else "resume", source="app")
+
+    def decide(self, request_id: str, approve: bool) -> bool:
+        return self.approvals.decide(request_id, approve)
+
+    def sell_now(self, coin: str) -> dict:
+        return asdict(self.agent.close_now(coin))
+
+
+def make_handler(ctrl: AppController, token: str):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "tradebot"
+
+        def log_message(self, fmt, *args):  # quieter logs
+            log.debug("app %s", fmt % args)
+
+        def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, code: int, data) -> None:
+            self._send(code, json.dumps(data).encode(), "application/json")
+
+        def _authed(self) -> bool:
+            header = self.headers.get("Authorization", "")
+            given = header[7:] if header.startswith("Bearer ") else ""
+            if given and hmac.compare_digest(given.encode(), token.encode()):
+                return True
+            time.sleep(1)  # slow down password guessing
+            self._json(401, {"error": "wrong password"})
+            return False
+
+        def _body(self) -> dict:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 10_000:
+                raise ValueError("request too large")
+            raw = self.rfile.read(length) if length else b"{}"
+            data = json.loads(raw or b"{}")
+            if not isinstance(data, dict):
+                raise ValueError("expected a JSON object")
+            return data
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path in STATIC:
+                name, ctype = STATIC[path]
+                self._send(200, (WEB_DIR / name).read_bytes(), ctype)
+                return
+            if not path.startswith("/api/"):
+                self._json(404, {"error": "not found"})
+                return
+            if not self._authed():
+                return
+            routes = {
+                "/api/status": ctrl.status,
+                "/api/trades": ctrl.trades,
+                "/api/simulations": lambda: ctrl.journal("simulated"),
+                "/api/settings": ctrl.settings,
+            }
+            fn = routes.get(path)
+            if fn is None:
+                self._json(404, {"error": "not found"})
+                return
+            self._json(200, fn())
+
+        def do_POST(self):
+            path = self.path.split("?")[0]
+            if not path.startswith("/api/") or not self._authed():
+                if not path.startswith("/api/"):
+                    self._json(404, {"error": "not found"})
+                return
+            # Only accept JSON posts: blocks cross-site form submissions.
+            if not self.headers.get("Content-Type", "").startswith("application/json"):
+                self._json(415, {"error": "send application/json"})
+                return
+            try:
+                body = self._body()
+                if path == "/api/halt":
+                    ctrl.set_halted(True)
+                    self._json(200, {"ok": True})
+                elif path == "/api/resume":
+                    ctrl.set_halted(False)
+                    self._json(200, {"ok": True})
+                elif path == "/api/settings":
+                    self._json(200, ctrl.update_settings(body))
+                elif m := re.fullmatch(r"/api/approvals/([0-9a-f]{6,32})", path):
+                    approve = body.get("approve")
+                    if not isinstance(approve, bool):
+                        raise ValueError("approve must be true or false")
+                    ok = ctrl.decide(m.group(1), approve)
+                    self._json(200 if ok else 404, {"ok": ok})
+                elif m := re.fullmatch(r"/api/positions/([A-Z0-9]{1,12})/sell", path):
+                    self._json(200, ctrl.sell_now(m.group(1)))
+                else:
+                    self._json(404, {"error": "not found"})
+            except KeyError:
+                self._json(404, {"error": "no such position"})
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+            except Exception as exc:
+                log.exception("App request failed")
+                self._json(500, {"error": str(exc)})
+
+    return Handler
+
+
+def serve(cfg: Config, host: str, port: int, run_bot: bool = True) -> None:
+    token = os.getenv(TOKEN_ENV, "")
+    if len(token) < MIN_TOKEN_LEN:
+        raise SystemExit(f"Set {TOKEN_ENV} to a password of at least {MIN_TOKEN_LEN} characters (in .env).")
+    app_approver = AppApprover()
+    agent = Agent(cfg, app_approver=app_approver)
+    ctrl = AppController(cfg, agent, app_approver)
+    if run_bot:
+        threading.Thread(target=agent.run_forever, name="bot", daemon=True).start()
+    server = ThreadingHTTPServer((host, port), make_handler(ctrl, token))
+    log.info("App running on http://%s:%d (mode=%s)", host, port, cfg.mode)
+    if host not in ("127.0.0.1", "localhost"):
+        log.warning("App is reachable from other devices. Put it behind HTTPS (e.g. Tailscale or a reverse proxy).")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass

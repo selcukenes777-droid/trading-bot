@@ -37,6 +37,6 @@ approval:
   timezone: Europe/London
   day_start: "08:00"   # during these hours the bot asks you first
   day_end: "22:00"
-  method: telegram     # telegram (phone buttons) | console (terminal) | none
+  method: telegram     # telegram | app | console | none  (the app also shows approvals whenever it runs)
   timeout_minutes: 10  # no answer = no trade
   trade_at_night: true # outside day hours, trade automatically

@@ -72,6 +72,20 @@ class CoinbaseBroker:
     def price(self, product_id: str) -> float:
         return self.market.price(product_id)
 
+    def balances(self) -> dict[str, float]:
+        """Available balance per currency on the Coinbase account (non-zero only)."""
+        out: dict[str, float] = {}
+        cursor = None
+        while True:
+            data = self.client.get_accounts(limit=250, cursor=cursor).to_dict()
+            for acc in data.get("accounts", []):
+                val = float((acc.get("available_balance") or {}).get("value") or 0)
+                if val:
+                    out[acc["currency"]] = out.get(acc["currency"], 0) + val
+            if not data.get("has_next"):
+                return out
+            cursor = data.get("cursor")
+
     def _wait_filled(self, order_id: str, timeout_s: float = 30) -> dict:
         deadline = time.time() + timeout_s
         while True:

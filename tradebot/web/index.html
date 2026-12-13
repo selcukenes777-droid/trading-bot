@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Trading Bot</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon.svg">
+<style>
+  :root {
+    --bg: #0f1115; --card: #181b22; --line: #262a33; --text: #e8eaee; --muted: #8b93a3;
+    --green: #3ddc97; --red: #ff6b6b; --amber: #ffb547; --blue: #6aa8ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         padding: env(safe-area-inset-top) 0 calc(72px + env(safe-area-inset-bottom)); }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 6px; }
+  header h1 { font-size: 18px; margin: 0; }
+  main { padding: 6px 12px; max-width: 640px; margin: 0 auto; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin: 10px 0; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .stat .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .stat .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.live { color: var(--red); border-color: var(--red); }
+  .pill.paper { color: var(--blue); border-color: var(--blue); }
+  .up { color: var(--green); } .down { color: var(--red); } .muted { color: var(--muted); }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .list > div { padding: 10px 0; border-top: 1px solid var(--line); }
+  .list > div:first-child { border-top: 0; }
+  h2 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 18px 4px 4px; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 10px 14px; font-weight: 600; cursor: pointer; }
+  .btn-green { background: var(--green); color: #06281a; }
+  .btn-red { background: var(--red); color: #2c0606; }
+  .btn-ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  .approval { border-color: var(--amber); }
+  .approval pre { white-space: pre-wrap; font: 13px/1.45 ui-monospace, Menlo, monospace; margin: 8px 0 12px; }
+  .approval .row button { flex: 1; padding: 14px; font-size: 16px; }
+  nav { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: #12151b;
+        border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  nav button { flex: 1; background: none; color: var(--muted); padding: 14px 0; border-radius: 0; font-size: 13px; }
+  nav button.on { color: var(--text); }
+  label { display: block; margin: 12px 0 4px; color: var(--muted); font-size: 13px; }
+  input { width: 100%; font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+          background: #0f1115; color: var(--text); }
+  input[type=checkbox] { width: auto; transform: scale(1.3); margin-right: 8px; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  .banner { padding: 10px 12px; border-radius: 10px; margin: 10px 0; font-size: 14px; }
+  .banner.warn { background: #3a2a0c; color: var(--amber); }
+  .banner.err { background: #3a1212; color: var(--red); }
+  .small { font-size: 13px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div id="login" class="hidden">
+  <main>
+    <div class="card" style="margin-top:20vh">
+      <h1 style="margin-top:0">Trading Bot</h1>
+      <label for="pw">Password</label>
+      <input id="pw" type="password" autocomplete="current-password">
+      <div class="hint">The TRADEBOT_APP_TOKEN you set on the machine running the bot.</div>
+      <div id="loginErr" class="banner err hidden"></div>
+      <button class="btn-green" style="width:100%;margin-top:14px" onclick="login()">Open</button>
+    </div>
+  </main>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <h1>Trading Bot</h1>
+    <span id="modePill" class="pill"></span>
+  </header>
+  <main>
+    <div id="err" class="banner err hidden"></div>
+
+    <section id="tab-home">
+      <div id="approvals"></div>
+      <div id="haltBanner" class="banner warn hidden">Paused: the bot won't open new trades. Open trades are still watched.</div>
+      <div class="card grid">
+        <div class="stat"><div class="k">Today</div><div class="v" id="today"></div></div>
+        <div class="stat"><div class="k">All time</div><div class="v" id="total"></div></div>
+        <div class="stat"><div class="k">In trades</div><div class="v" id="invested"></div></div>
+        <div class="stat"><div class="k">Win rate</div><div class="v" id="winrate"></div></div>
+      </div>
+      <div class="card small muted" id="meta"></div>
+      <div id="balancesWrap" class="hidden"><h2>Coinbase balances</h2><div class="card list" id="balances"></div></div>
+      <h2>Open trades</h2>
+      <div class="card list" id="positions"></div>
+      <button id="haltBtn" class="btn-ghost" style="width:100%;margin-top:8px" onclick="toggleHalt()"></button>
+    </section>
+
+    <section id="tab-trades" class="hidden">
+      <h2>Closed trades</h2>
+      <div class="card list" id="trades"></div>
+    </section>
+
+    <section id="tab-scans" class="hidden">
+      <h2>Latest news + 5,000-scenario checks</h2>
+      <div class="card list" id="scans"></div>
+    </section>
+
+    <section id="tab-settings" class="hidden">
+      <h2>Settings</h2>
+      <div class="card" id="settingsForm"></div>
+      <button class="btn-green" style="width:100%" onclick="saveSettings()">Save</button>
+      <div id="settingsMsg" class="banner hidden"></div>
+      <p class="hint">Switching between paper and real money can only be done in config.yaml on the machine running the bot.</p>
+      <button class="btn-ghost" style="width:100%;margin-top:16px" onclick="logout()">Log out</button>
+    </section>
+  </main>
+
+  <nav>
+    <button data-tab="home" class="on">Home</button>
+    <button data-tab="trades">Trades</button>
+    <button data-tab="scans">Scans</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem("tradebot_token") || "";
+let status = null;
+let tab = "home";
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+const money = (v) => (v == null ? "–" : `${status?.quote === "GBP" ? "£" : ""}${Number(v).toFixed(2)}${status?.quote && status.quote !== "GBP" ? " " + esc(status.quote) : ""}`);
+const signed = (v) => (v == null ? "–" : (v >= 0 ? "+" : "−") + money(Math.abs(v)));
+const cls = (v) => (v > 0 ? "up" : v < 0 ? "down" : "");
+const pct = (v, d = 1) => (v == null ? "–" : `${v >= 0 ? "+" : ""}${Number(v).toFixed(d)}%`);
+const when = (iso) => iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "–";
+
+async function api(path, body) {
+  const opts = { headers: { Authorization: "Bearer " + token } };
+  if (body !== undefined) {
+    opts.method = "POST";
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401) { showLogin("Wrong password."); throw new Error("auth"); }
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+function showLogin(msg) {
+  $("app").classList.add("hidden");
+  $("login").classList.remove("hidden");
+  $("loginErr").classList.toggle("hidden", !msg);
+  $("loginErr").textContent = msg || "";
+}
+async function login() {
+  token = $("pw").value.trim();
+  try {
+    await api("/api/status");
+    localStorage.setItem("tradebot_token", token);
+    $("login").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    refresh();
+  } catch (e) { if (e.message !== "auth") showLogin(e.message); }
+}
+function logout() { localStorage.removeItem("tradebot_token"); token = ""; showLogin(); }
+
+function setErr(msg) { $("err").classList.toggle("hidden", !msg); $("err").textContent = msg || ""; }
+
+function renderHome() {
+  const s = status;
+  $("modePill").textContent = s.mode === "live" ? "REAL MONEY" : "PAPER";
+  $("modePill").className = "pill " + (s.mode === "live" ? "live" : "paper");
+  $("today").innerHTML = `<span class="${cls(s.realized_today)}">${signed(s.realized_today)}</span>`;
+  $("total").innerHTML = `<span class="${cls(s.realized_total)}">${signed(s.realized_total)}</span>`;
+  $("invested").textContent = `${money(s.invested)} / ${money(s.budget)}`;
+  $("winrate").textContent = s.trades_total ? `${Math.round((100 * s.wins) / s.trades_total)}% of ${s.trades_total}` : "–";
+  $("meta").innerHTML =
+    `${esc(s.now_local)} · ${s.daytime ? "Daytime: asks you before buying" : "Night: trades on its own"}<br>` +
+    `Today's loss ${money(s.todays_loss)} of ${money(s.max_daily_loss)} limit · last check ${when(s.last_cycle_at)}`;
+  $("haltBanner").classList.toggle("hidden", !s.halted);
+  $("haltBtn").textContent = s.halted ? "Resume trading" : "Pause new trades";
+
+  $("approvals").innerHTML = s.pending_approvals.map((a) => `
+    <div class="card approval">
+      <div class="row"><strong>Approve this trade?</strong><span class="muted small" data-exp="${a.expires_at}"></span></div>
+      <pre>${esc(a.message)}</pre>
+      <div class="row">
+        <button class="btn-red" onclick="decide('${esc(a.id)}', false)">Reject</button>
+        <button class="btn-green" onclick="decide('${esc(a.id)}', true)">Approve</button>
+      </div>
+    </div>`).join("");
+  tickExpiry();
+
+  const bal = s.balances;
+  $("balancesWrap").classList.toggle("hidden", !bal);
+  if (bal) {
+    const rows = Object.entries(bal).sort((a, b) => b[1] - a[1]);
+    $("balances").innerHTML = rows.length
+      ? rows.map(([c, v]) => `<div class="row"><span>${esc(c)}</span><span>${Number(v).toLocaleString(undefined, { maximumFractionDigits: 8 })}</span></div>`).join("")
+      : `<div class="muted">No funds</div>`;
+  }
+
+  $("positions").innerHTML = s.positions.length ? s.positions.map((p) => `
+    <div>
+      <div class="row"><strong>${esc(p.coin)}</strong><span class="${cls(p.pnl)}">${signed(p.pnl)} (${pct(p.pnl_pct)})</span></div>
+      <div class="row small muted"><span>Bought ${money(p.cost)} at ${Number(p.entry_price).toLocaleString()}</span><span>now ${p.price ? Number(p.price).toLocaleString() : "–"}</span></div>
+      <div class="row small muted"><span>Take profit ${Number(p.take_profit_price).toLocaleString()} · stop ${Number(p.stop_loss_price).toLocaleString()}</span></div>
+      <div class="row small muted"><span>Sells by ${when(p.expires_at)}</span>
+        <button class="btn-ghost small" style="padding:6px 10px" onclick="sellNow('${esc(p.coin)}')">Sell now</button></div>
+    </div>`).join("") : `<div class="muted">No open trades</div>`;
+}
+
+function tickExpiry() {
+  document.querySelectorAll("[data-exp]").forEach((el) => {
+    const secs = Math.max(0, Math.round(Number(el.dataset.exp) - Date.now() / 1000));
+    el.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} left`;
+  });
+}
+
+async function renderTrades() {
+  const t = await api("/api/trades");
+  $("trades").innerHTML = t.length ? t.map((c) => `
+    <div>
+      <div class="row"><strong>${esc(c.coin)}</strong><span class="${cls(c.pnl)}">${signed(c.pnl)}</span></div>
+      <div class="row small muted"><span>${esc(c.reason)} · ${money(c.cost)} in</span><span>${when(c.closed_at)}</span></div>
+    </div>`).join("") : `<div class="muted">No closed trades yet</div>`;
+}
+
+async function renderScans() {
+  const sims = await api("/api/simulations");
+  $("scans").innerHTML = sims.length ? sims.map((r) => `
+    <div>
+      <div class="row"><strong>${esc(r.coin)}</strong>
+        <span class="${r.passed ? "up" : "muted"}">${r.passed ? "Passed" : "Skipped"}</span></div>
+      <div class="small">News ${r.sentiment >= 0 ? "+" : ""}${Number(r.sentiment).toFixed(2)} from ${r.articles} articles ·
+        expected ${pct(r.sim.expected_return_pct, 2)} · profit in ${Math.round(r.sim.prob_profit * 100)}% of ${Number(r.sim.scenarios).toLocaleString()} ·
+        worst 5% ${pct(r.sim.cvar95_pct, 2)}</div>
+      ${r.reason ? `<div class="small muted">${esc(r.reason)}</div>` : ""}
+      <div class="small muted">${(r.headlines || []).slice(0, 2).map((h) => "• " + esc(h)).join("<br>")}</div>
+      <div class="small muted">${when(r.ts)}</div>
+    </div>`).join("") : `<div class="muted">No scans yet. The bot scans every cycle.</div>`;
+}
+
+const LABELS = {
+  "risk.budget": ["Budget", "Most money in trades at once"],
+  "risk.max_position": ["Max per trade", ""],
+  "risk.max_open_positions": ["Max open trades", ""],
+  "risk.max_daily_loss": ["Max loss per day", "No new trades once today's loss reaches this (UK date)"],
+  "risk.cooldown_hours": ["Cooldown (hours)", "Wait before buying the same coin again"],
+  "approval.day_start": ["Ask me from", "UK time, e.g. 08:00"],
+  "approval.day_end": ["Ask me until", "UK time, e.g. 22:00"],
+  "approval.timeout_minutes": ["Answer within (minutes)", "No answer = no trade"],
+  "approval.trade_at_night": ["Trade on its own at night", ""],
+  "simulation.take_profit_pct": ["Take profit %", ""],
+  "simulation.stop_loss_pct": ["Stop loss %", ""],
+  "decision.min_prob_profit": ["Min chance of profit (0–1)", "Share of the 5,000 scenarios that must end in profit"],
+  "decision.min_expected_return_pct": ["Min expected return %", "After fees"],
+};
+let settings = {};
+async function renderSettings() {
+  settings = await api("/api/settings");
+  $("settingsForm").innerHTML = Object.entries(settings).map(([k, v]) => {
+    const [label, hint] = LABELS[k] || [k, ""];
+    if (typeof v === "boolean")
+      return `<label><input type="checkbox" data-k="${k}" ${v ? "checked" : ""}>${esc(label)}</label>`;
+    const type = typeof v === "number" ? "number" : "text";
+    return `<label for="s-${k}">${esc(label)}</label>
+      <input id="s-${k}" data-k="${k}" type="${type}" step="any" inputmode="${type === "number" ? "decimal" : "text"}" value="${esc(v)}">
+      ${hint ? `<div class="hint">${esc(hint)}</div>` : ""}`;
+  }).join("");
+}
+async function saveSettings() {
+  const changes = {};
+  document.querySelectorAll("#settingsForm [data-k]").forEach((el) => {
+    const k = el.dataset.k;
+    const v = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value;
+    if (v !== settings[k]) changes[k] = v;
+  });
+  const msg = $("settingsMsg");
+  try {
+    if (Object.keys(changes).length) settings = await api("/api/settings", changes);
+    msg.className = "banner"; msg.style.color = "var(--green)"; msg.textContent = "Saved";
+  } catch (e) {
+    msg.className = "banner err"; msg.style.color = ""; msg.textContent = e.message;
+  }
+}
+
+async function decide(id, approve) {
+  try { await api(`/api/approvals/${id}`, { approve }); } catch (e) { setErr(e.message); }
+  refresh();
+}
+async function sellNow(coin) {
+  if (!window.confirm(`Sell all ${coin} now at market price?`)) return;
+  try { await api(`/api/positions/${coin}/sell`, {}); } catch (e) { setErr(e.message); }
+  refresh();
+}
+async function toggleHalt() {
+  try { await api(status.halted ? "/api/resume" : "/api/halt", {}); } catch (e) { setErr(e.message); }
+  refresh();
+}
+
+async function refresh() {
+  if (!token) return showLogin();
+  try {
+    status = await api("/api/status");
+    setErr("");
+    renderHome();
+    if (tab === "trades") await renderTrades();
+    if (tab === "scans") await renderScans();
+  } catch (e) { if (e.message !== "auth") setErr("Can't reach the bot: " + e.message); }
+}
+
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", async () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("hidden", s.id !== "tab-" + tab));
+  try {
+    if (tab === "trades") await renderTrades();
+    if (tab === "scans") await renderScans();
+    if (tab === "settings") await renderSettings();
+  } catch (e) { if (e.message !== "auth") setErr(e.message); }
+}));
+$("pw").addEventListener("keydown", (e) => { if (e.key === "Enter") login(); });
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+if (token) { $("app").classList.remove("hidden"); refresh(); } else showLogin();
+setInterval(refresh, 10000);
+setInterval(tickExpiry, 1000);
+</script>
+</body>
+</html>

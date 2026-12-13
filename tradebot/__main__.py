@@ -6,6 +6,7 @@
   status  show open positions and today's P/L
   halt    stop opening new trades (exits still managed)
   resume  undo halt
+  app     run the bot AND the phone app (http://127.0.0.1:8080 by default)
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from pathlib import Path
 from .agent import Agent
 from .approval import AutoApprover
 from .broker import PaperBroker
-from .config import load_config, load_dotenv
+from .config import load_config, load_dotenv, load_overrides
 from .market import MarketData
 from .risk import State, RiskManager, utcnow
 
@@ -25,15 +26,17 @@ from .risk import State, RiskManager, utcnow
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="tradebot", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["run", "once", "scan", "status", "halt", "resume"])
+    parser.add_argument("command", choices=["run", "once", "scan", "status", "halt", "resume", "app"])
     parser.add_argument("-c", "--config", default="config.yaml")
     parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument("--host", default="127.0.0.1", help="app: address to listen on (0.0.0.0 = whole network)")
+    parser.add_argument("--port", type=int, default=8080, help="app: port")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     load_dotenv()
-    cfg = load_config(args.config)
+    cfg = load_overrides(load_config(args.config))  # settings changed in the app win
     state_path = Path(cfg.state_dir) / f"state-{cfg.mode}.json"
 
     if args.command in ("halt", "resume", "status"):
@@ -69,10 +72,15 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"   - {h}")
         return
 
-    agent = Agent(cfg)
     if cfg.mode == "live":
         logging.warning("LIVE MODE: real money. Budget %.2f, max daily loss %.2f %s",
                         cfg.risk.budget, cfg.risk.max_daily_loss, cfg.quote_currency)
+    if args.command == "app":
+        from .app import serve
+
+        serve(cfg, args.host, args.port)
+        return
+    agent = Agent(cfg)
     if args.command == "once":
         agent.run_cycle()
     else:

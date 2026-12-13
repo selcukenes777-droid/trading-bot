@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
@@ -38,7 +39,7 @@ class Candidate:
 
 class Agent:
     def __init__(self, cfg: Config, market: MarketData | None = None, broker=None, approver=None,
-                 news_fetcher=fetch_news):
+                 news_fetcher=fetch_news, app_approver=None):
         self.cfg = cfg
         self.market = market or MarketData()
         if broker is None:
@@ -48,17 +49,19 @@ class Agent:
                 else PaperBroker(self.market, cfg.simulation.fee_pct_per_side)
             )
         self.broker = broker
-        self.approver = approver or make_approver(cfg.approval)
+        self.approver = approver or make_approver(cfg.approval, app_approver)
         self.news_fetcher = news_fetcher
         self.state_path = Path(cfg.state_dir) / f"state-{cfg.mode}.json"
         self.journal_path = Path(cfg.state_dir) / f"journal-{cfg.mode}.jsonl"
         self.state = State.load(self.state_path)
         self.risk = RiskManager(cfg, self.state)
+        self.lock = threading.RLock()  # guards state writes (bot loop vs app)
+        self.last_cycle_at: str | None = None
 
     # ---------------------------------------------------------------- utils
     def _journal(self, event: str, **data) -> None:
         self.journal_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.journal_path.open("a") as f:
+        with self.lock, self.journal_path.open("a") as f:
             f.write(json.dumps({"ts": utcnow().isoformat(), "mode": self.cfg.mode, "event": event, **data}) + "\n")
 
     def _notify(self, msg: str) -> None:
@@ -68,7 +71,8 @@ class Agent:
             notify(msg)
 
     def _save(self) -> None:
-        self.state.save(self.state_path)
+        with self.lock:
+            self.state.save(self.state_path)
 
     # ---------------------------------------------------------------- exits
     def manage_exits(self, now: datetime) -> dict[str, float]:
@@ -89,6 +93,15 @@ class Agent:
                 reason = "time limit"
             if not reason:
                 continue
+            self._close(coin, reason, now)
+            prices.pop(coin, None)
+        return prices
+
+    def _close(self, coin: str, reason: str, now: datetime) -> ClosedTrade | None:
+        with self.lock:
+            pos = self.state.positions.get(coin)
+            if pos is None:  # already sold (e.g. from the app)
+                return None
             fill = self.broker.sell(pos.product_id, pos.size)
             trade = ClosedTrade(
                 coin=coin, cost=pos.cost, proceeds=fill.quote, pnl=fill.quote - pos.cost,
@@ -96,14 +109,20 @@ class Agent:
             )
             self.state.closed.append(trade)
             del self.state.positions[coin]
-            prices.pop(coin)
             self._save()
-            self._journal("sell", **asdict(trade), price=fill.price, order_id=fill.order_id)
-            self._notify(
-                f"[{self.cfg.mode.upper()}] SOLD {coin} ({reason}) at {fill.price:,.4f}. "
-                f"P/L {trade.pnl:+.2f} {self.cfg.quote_currency}"
-            )
-        return prices
+        self._journal("sell", **asdict(trade), price=fill.price, order_id=fill.order_id)
+        self._notify(
+            f"[{self.cfg.mode.upper()}] SOLD {coin} ({reason}) at {fill.price:,.4f}. "
+            f"P/L {trade.pnl:+.2f} {self.cfg.quote_currency}"
+        )
+        return trade
+
+    def close_now(self, coin: str) -> ClosedTrade:
+        """Sell a position immediately (the app's "Sell now" button)."""
+        trade = self._close(coin, "manual", utcnow())
+        if trade is None:
+            raise KeyError(coin)
+        return trade
 
     # ---------------------------------------------------------------- entries
     def evaluate(self, now: datetime) -> list[Candidate]:
@@ -194,7 +213,7 @@ class Agent:
             text = self._proposal_text(c, amount)
             if ask:
                 timeout = self.cfg.approval.timeout_minutes * 60
-                approved = self.approver.ask(text, timeout)
+                approved = self.approver.ask(text, timeout) is True
                 self._journal("approval", coin=c.coin, amount=amount, approved=approved)
                 if not approved:
                     log.info("Trade on %s not approved.", c.coin)
@@ -213,8 +232,9 @@ class Agent:
             opened_at=now.isoformat(), expires_at=(now + timedelta(hours=s.horizon_hours)).isoformat(),
             order_id=fill.order_id,
         )
-        self.state.positions[c.coin] = pos
-        self._save()
+        with self.lock:
+            self.state.positions[c.coin] = pos
+            self._save()
         self._journal("buy", **asdict(pos), sentiment=c.sentiment.score, sim=c.sim.to_dict())
         self._notify(
             f"[{self.cfg.mode.upper()}] BOUGHT {c.coin}: {fill.size:.8f} at {fill.price:,.4f} "
@@ -228,6 +248,7 @@ class Agent:
         now = now or utcnow()
         local = now.astimezone(ZoneInfo(self.cfg.approval.timezone))
         log.info("--- cycle %s (%s) mode=%s ---", local.strftime("%Y-%m-%d %H:%M %Z"), now.isoformat(), self.cfg.mode)
+        self.last_cycle_at = now.isoformat()
         prices = self.manage_exits(now)
         self.try_enter(now, prices)
 

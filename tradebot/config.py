@@ -78,7 +78,7 @@ class ApprovalConfig:
     timezone: str = "Europe/London"
     day_start: str = "08:00"
     day_end: str = "22:00"
-    method: str = "console"  # console | telegram | none
+    method: str = "console"  # console | telegram | app | none
     timeout_minutes: float = 10.0  # no answer = no trade
     trade_at_night: bool = True  # outside daytime hours, trade without asking
 
@@ -103,8 +103,8 @@ class Config:
     def validate(self) -> None:
         if self.mode not in ("paper", "live"):
             raise ValueError("mode must be 'paper' or 'live'")
-        if self.approval.method not in ("console", "telegram", "none"):
-            raise ValueError("approval.method must be console, telegram or none")
+        if self.approval.method not in ("console", "telegram", "app", "none"):
+            raise ValueError("approval.method must be console, telegram, app or none")
         r = self.risk
         if min(r.budget, r.max_position, r.max_daily_loss) <= 0:
             raise ValueError("risk.budget, risk.max_position and risk.max_daily_loss must be > 0")
@@ -154,3 +154,82 @@ def load_dotenv(path: str = ".env") -> None:
         key, _, value = line.partition("=")
         value = value.strip().strip('"').strip("'").replace("\\n", "\n")
         os.environ.setdefault(key.strip(), value)
+
+
+# Settings the app is allowed to change. Mode (paper/live) is deliberately NOT here:
+# switching to real money must be done in config.yaml on the machine itself.
+EDITABLE: dict[str, type] = {
+    "risk.budget": float,
+    "risk.max_position": float,
+    "risk.max_open_positions": int,
+    "risk.max_daily_loss": float,
+    "risk.cooldown_hours": float,
+    "approval.day_start": str,
+    "approval.day_end": str,
+    "approval.timeout_minutes": float,
+    "approval.trade_at_night": bool,
+    "simulation.take_profit_pct": float,
+    "simulation.stop_loss_pct": float,
+    "decision.min_prob_profit": float,
+    "decision.min_expected_return_pct": float,
+}
+
+
+def editable_values(cfg: Config) -> dict[str, Any]:
+    out = {}
+    for key in EDITABLE:
+        section, name = key.split(".")
+        out[key] = getattr(getattr(cfg, section), name)
+    return out
+
+
+def apply_overrides(cfg: Config, overrides: dict[str, Any]) -> Config:
+    """Apply app-edited settings. Validates on a copy first so a bad value changes nothing."""
+    import copy
+
+    trial = copy.deepcopy(cfg)
+    for key, value in overrides.items():
+        if key not in EDITABLE:
+            raise ValueError(f"{key} cannot be changed from the app")
+        typ = EDITABLE[key]
+        if typ is bool:
+            if not isinstance(value, bool):
+                raise ValueError(f"{key} must be true or false")
+        elif typ is str:
+            value = str(value)
+            if key.startswith("approval.day_"):
+                h, _, m = value.partition(":")
+                if not (h.isdigit() and m.isdigit() and int(h) < 24 and int(m) < 60):
+                    raise ValueError(f"{key} must look like 08:00")
+        else:
+            value = typ(value)
+        section, name = key.split(".")
+        setattr(getattr(trial, section), name, value)
+    trial.validate()
+    for key in overrides:
+        section, name = key.split(".")
+        setattr(getattr(cfg, section), name, getattr(getattr(trial, section), name))
+    return cfg
+
+
+def overrides_path(cfg: Config) -> Path:
+    return Path(cfg.state_dir) / "settings.json"
+
+
+def load_overrides(cfg: Config) -> Config:
+    import json
+
+    p = overrides_path(cfg)
+    if p.exists():
+        apply_overrides(cfg, json.loads(p.read_text()))
+    return cfg
+
+
+def save_overrides(cfg: Config, changes: dict[str, Any]) -> None:
+    import json
+
+    p = overrides_path(cfg)
+    current = json.loads(p.read_text()) if p.exists() else {}
+    current.update(changes)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(current, indent=2))
