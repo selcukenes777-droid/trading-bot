@@ -1,0 +1,248 @@
+"""The trading agent: one cycle = manage exits, read news, simulate, maybe trade."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from .approval import make_approver, needs_permission
+from .broker import CoinbaseBroker, PaperBroker
+from .config import Config
+from .market import MarketData
+from .montecarlo import SimResult, simulate
+from .news import fetch_news
+from .risk import ClosedTrade, Position, RiskManager, State, utcnow
+from .sentiment import CoinSentiment, score_coins
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class Candidate:
+    coin: str
+    product_id: str
+    sentiment: CoinSentiment
+    sim: SimResult
+    price: float
+    fail_reason: str | None = None
+
+    @property
+    def passes(self) -> bool:
+        return self.fail_reason is None
+
+
+class Agent:
+    def __init__(self, cfg: Config, market: MarketData | None = None, broker=None, approver=None,
+                 news_fetcher=fetch_news):
+        self.cfg = cfg
+        self.market = market or MarketData()
+        if broker is None:
+            broker = (
+                CoinbaseBroker(self.market)
+                if cfg.mode == "live"
+                else PaperBroker(self.market, cfg.simulation.fee_pct_per_side)
+            )
+        self.broker = broker
+        self.approver = approver or make_approver(cfg.approval)
+        self.news_fetcher = news_fetcher
+        self.state_path = Path(cfg.state_dir) / f"state-{cfg.mode}.json"
+        self.journal_path = Path(cfg.state_dir) / f"journal-{cfg.mode}.jsonl"
+        self.state = State.load(self.state_path)
+        self.risk = RiskManager(cfg, self.state)
+
+    # ---------------------------------------------------------------- utils
+    def _journal(self, event: str, **data) -> None:
+        self.journal_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.journal_path.open("a") as f:
+            f.write(json.dumps({"ts": utcnow().isoformat(), "mode": self.cfg.mode, "event": event, **data}) + "\n")
+
+    def _notify(self, msg: str) -> None:
+        log.info(msg)
+        notify = getattr(self.approver, "notify", None)
+        if notify:
+            notify(msg)
+
+    def _save(self) -> None:
+        self.state.save(self.state_path)
+
+    # ---------------------------------------------------------------- exits
+    def manage_exits(self, now: datetime) -> dict[str, float]:
+        prices: dict[str, float] = {}
+        for coin, pos in list(self.state.positions.items()):
+            try:
+                price = self.broker.price(pos.product_id)
+            except Exception as exc:
+                log.warning("Price check failed for %s: %s", coin, exc)
+                continue
+            prices[coin] = price
+            reason = None
+            if price >= pos.take_profit_price:
+                reason = "take-profit"
+            elif price <= pos.stop_loss_price:
+                reason = "stop-loss"
+            elif now >= datetime.fromisoformat(pos.expires_at):
+                reason = "time limit"
+            if not reason:
+                continue
+            fill = self.broker.sell(pos.product_id, pos.size)
+            trade = ClosedTrade(
+                coin=coin, cost=pos.cost, proceeds=fill.quote, pnl=fill.quote - pos.cost,
+                reason=reason, opened_at=pos.opened_at, closed_at=now.isoformat(),
+            )
+            self.state.closed.append(trade)
+            del self.state.positions[coin]
+            prices.pop(coin)
+            self._save()
+            self._journal("sell", **asdict(trade), price=fill.price, order_id=fill.order_id)
+            self._notify(
+                f"[{self.cfg.mode.upper()}] SOLD {coin} ({reason}) at {fill.price:,.4f}. "
+                f"P/L {trade.pnl:+.2f} {self.cfg.quote_currency}"
+            )
+        return prices
+
+    # ---------------------------------------------------------------- entries
+    def evaluate(self, now: datetime) -> list[Candidate]:
+        """Read news, then run the Monte Carlo check on every coin with positive news."""
+        n, s, d = self.cfg.news, self.cfg.simulation, self.cfg.decision
+        articles = self.news_fetcher(n.feeds, n.lookback_hours)
+        sentiments = score_coins(articles, self.cfg.coins, n.half_life_hours, now)
+        positive = sorted(
+            (cs for cs in sentiments.values() if cs.articles >= n.min_articles and cs.score >= n.min_sentiment),
+            key=lambda cs: -cs.score,
+        )
+        log.info("Coins with positive news: %s", [(c.coin, round(c.score, 2), c.articles) for c in positive] or "none")
+        cands: list[Candidate] = []
+        for cs in positive:
+            pid = self.cfg.product_id(cs.coin)
+            try:
+                closes = self.market.hourly_closes(pid, s.history_hours)
+            except Exception as exc:
+                log.warning("No market data for %s: %s", pid, exc)
+                continue
+            sim = simulate(
+                closes,
+                scenarios=s.scenarios,
+                horizon_hours=s.horizon_hours,
+                block_size=s.block_size,
+                take_profit_pct=s.take_profit_pct,
+                stop_loss_pct=s.stop_loss_pct,
+                fee_pct_per_side=s.fee_pct_per_side,
+                drift_per_hour=cs.score * s.news_drift_bps_per_hour / 10_000,
+                seed=s.seed,
+            )
+            c = Candidate(cs.coin, pid, cs, sim, float(closes[-1]))
+            if sim.prob_profit < d.min_prob_profit:
+                c.fail_reason = f"P(profit) {sim.prob_profit:.0%} < {d.min_prob_profit:.0%}"
+            elif sim.expected_return_pct < d.min_expected_return_pct:
+                c.fail_reason = f"expected {sim.expected_return_pct:+.2f}% < {d.min_expected_return_pct}%"
+            elif sim.cvar95_pct < -d.max_cvar_pct:
+                c.fail_reason = f"worst-5% avg {sim.cvar95_pct:.2f}% beyond -{d.max_cvar_pct}%"
+            self._journal("simulated", coin=cs.coin, sentiment=cs.score, articles=cs.articles,
+                          headlines=cs.headlines, sim=sim.to_dict(), passed=c.passes, reason=c.fail_reason)
+            log.info("%s: %d scenarios, expected %+.2f%%, P(profit) %.0f%%, worst-5%% %.2f%% -> %s",
+                     cs.coin, sim.scenarios, sim.expected_return_pct, sim.prob_profit * 100,
+                     sim.cvar95_pct, "PASS" if c.passes else c.fail_reason)
+            cands.append(c)
+        # Most profitable first; ties broken by most likely.
+        cands.sort(key=lambda c: (c.passes, c.sim.expected_return_pct, c.sim.prob_profit), reverse=True)
+        return cands
+
+    def _proposal_text(self, c: Candidate, amount: float) -> str:
+        s, sim = self.cfg.simulation, c.sim
+        return (
+            f"[{self.cfg.mode.upper()}] Proposed BUY {c.product_id}: {amount:.2f} {self.cfg.quote_currency} "
+            f"at ~{c.price:,.4f}\n"
+            f"News score {c.sentiment.score:+.2f} from {c.sentiment.articles} articles, e.g.:\n  - "
+            + "\n  - ".join(c.sentiment.headlines[:2])
+            + f"\n{sim.scenarios:,} simulated scenarios (next {s.horizon_hours}h, "
+            f"TP +{s.take_profit_pct}%, SL -{s.stop_loss_pct}%, after fees):\n"
+            f"  expected {sim.expected_return_pct:+.2f}%, P(profit) {sim.prob_profit:.0%}, "
+            f"P(stop-loss) {sim.prob_stop_loss:.0%}, worst-5% avg {sim.cvar95_pct:.2f}%"
+        )
+
+    def try_enter(self, now: datetime, prices: dict[str, float]) -> Position | None:
+        ask = needs_permission(self.cfg.approval, now)
+        if ask is None:
+            log.info("Outside trading hours and trade_at_night is off; no new trades.")
+            return None
+        if self.state.halted:
+            log.info("Bot is halted; no new trades.")
+            return None
+        if self.risk.todays_loss(now, prices) >= self.cfg.risk.max_daily_loss:
+            log.info("Daily loss limit reached; no new trades until tomorrow (UK time).")
+            return None
+        if len(self.state.positions) >= self.cfg.risk.max_open_positions:
+            log.info("Max open positions reached.")
+            return None
+
+        for c in self.evaluate(now):
+            if not c.passes:
+                continue
+            blocked = self.risk.block_reason(c.coin, now, prices)
+            if blocked:
+                log.info("Skip %s: %s", c.coin, blocked)
+                continue
+            amount = self.risk.position_size(now, prices)
+            if amount <= 0:
+                log.info("No room left in budget / daily loss limit for a new trade.")
+                return None
+            text = self._proposal_text(c, amount)
+            if ask:
+                timeout = self.cfg.approval.timeout_minutes * 60
+                approved = self.approver.ask(text, timeout)
+                self._journal("approval", coin=c.coin, amount=amount, approved=approved)
+                if not approved:
+                    log.info("Trade on %s not approved.", c.coin)
+                    return None
+            return self._buy(c, amount, now)
+        log.info("No trade this cycle: nothing passed the news + simulation checks.")
+        return None
+
+    def _buy(self, c: Candidate, amount: float, now: datetime) -> Position:
+        s = self.cfg.simulation
+        fill = self.broker.buy(c.product_id, amount)
+        pos = Position(
+            coin=c.coin, product_id=c.product_id, size=fill.size, entry_price=fill.price, cost=fill.quote,
+            take_profit_price=fill.price * (1 + s.take_profit_pct / 100),
+            stop_loss_price=fill.price * (1 - s.stop_loss_pct / 100),
+            opened_at=now.isoformat(), expires_at=(now + timedelta(hours=s.horizon_hours)).isoformat(),
+            order_id=fill.order_id,
+        )
+        self.state.positions[c.coin] = pos
+        self._save()
+        self._journal("buy", **asdict(pos), sentiment=c.sentiment.score, sim=c.sim.to_dict())
+        self._notify(
+            f"[{self.cfg.mode.upper()}] BOUGHT {c.coin}: {fill.size:.8f} at {fill.price:,.4f} "
+            f"for {fill.quote:.2f} {self.cfg.quote_currency}. TP {pos.take_profit_price:,.4f}, "
+            f"SL {pos.stop_loss_price:,.4f}"
+        )
+        return pos
+
+    # ---------------------------------------------------------------- loop
+    def run_cycle(self, now: datetime | None = None) -> None:
+        now = now or utcnow()
+        local = now.astimezone(ZoneInfo(self.cfg.approval.timezone))
+        log.info("--- cycle %s (%s) mode=%s ---", local.strftime("%Y-%m-%d %H:%M %Z"), now.isoformat(), self.cfg.mode)
+        prices = self.manage_exits(now)
+        self.try_enter(now, prices)
+
+    def run_forever(self) -> None:
+        """Look for new trades every cycle_minutes; check stop-loss/take-profit every exit_check_minutes."""
+        last_cycle = 0.0
+        while True:
+            try:
+                if time.time() - last_cycle >= self.cfg.cycle_minutes * 60:
+                    last_cycle = time.time()
+                    self.run_cycle()
+                elif self.state.positions:
+                    self.manage_exits(utcnow())
+            except KeyboardInterrupt:
+                raise
+            except Exception:
+                log.exception("Cycle failed; will retry")
+            time.sleep(self.cfg.exit_check_minutes * 60)

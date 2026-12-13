@@ -1,0 +1,42 @@
+# Copy to config.yaml and edit. Every value here has a safe default.
+
+mode: paper            # paper = fake money at real prices. live = REAL MONEY.
+quote_currency: GBP    # trade BTC-GBP, ETH-GBP, ... (use USD or USDC if you hold those)
+cycle_minutes: 30      # how often to look for new trades
+exit_check_minutes: 2  # how often to check stop-loss / take-profit on open trades
+state_dir: state
+
+news:
+  lookback_hours: 24
+  half_life_hours: 8   # a 8h-old headline counts half as much as a new one
+  min_articles: 2
+  min_sentiment: 0.2   # -1 (very negative) .. +1 (very positive)
+
+simulation:
+  scenarios: 5000      # Monte Carlo scenarios run before every trade
+  horizon_hours: 24    # max holding time
+  history_hours: 720   # learn volatility from the last 30 days
+  take_profit_pct: 4.0
+  stop_loss_pct: 2.5
+  fee_pct_per_side: 0.6
+  news_drift_bps_per_hour: 2.0   # assumed effect of +1.0 news; an assumption, not a fact
+
+decision:
+  min_prob_profit: 0.55
+  min_expected_return_pct: 0.3
+  max_cvar_pct: 4.0
+
+risk:                  # TODO enes: set your real numbers
+  budget: 100          # total money the bot may have in trades at once
+  max_position: 25     # per trade
+  max_open_positions: 3
+  max_daily_loss: 10   # no new trades once today's loss (UK date) reaches this
+  cooldown_hours: 12
+
+approval:
+  timezone: Europe/London
+  day_start: "08:00"   # during these hours the bot asks you first
+  day_end: "22:00"
+  method: telegram     # telegram (phone buttons) | console (terminal) | none
+  timeout_minutes: 10  # no answer = no trade
+  trade_at_night: true # outside day hours, trade automatically

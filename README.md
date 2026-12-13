@@ -1,0 +1,93 @@
+# trading-bot
+
+A news-driven crypto trading agent for Coinbase.
+
+Every cycle (default: every 30 minutes) it:
+
+1. **Checks open trades** (every 2 minutes) and sells on take-profit, stop-loss, or when the holding time is up.
+2. **Reads crypto news** from RSS feeds (CoinDesk, Cointelegraph, Decrypt by default) and scores each coin from -1 (bad news) to +1 (good news). Newer headlines count more.
+3. **Runs 5,000 Monte Carlo scenarios** for every coin with clearly positive news. It replays blocks of the coin's real hourly price moves from the last 30 days, adds a small, configurable tilt for the good news, and trades each scenario exactly as the bot would (take-profit, stop-loss, time limit, fees on both sides).
+4. **Picks the most profitable trade that is also likely**: it must clear a minimum chance of profit (default 55%), a minimum expected return after fees (0.3%), and a limit on how bad the worst 5% of scenarios are. The highest expected return wins.
+5. **Asks you first during the day** (08:00–22:00 UK time by default, BST/GMT handled). Telegram buttons or the terminal. No answer within 10 minutes means no trade. At night it trades on its own (you can turn that off).
+6. **Enforces hard risk limits**: total budget, size per trade, max open trades, a daily loss stop, and a cooldown per coin. The trade size is capped so that even a stop-loss with slippage stays within today's loss limit.
+
+Everything it decides is logged to `state/journal-<mode>.jsonl` (headlines, simulation numbers, approvals, fills).
+
+## Safety
+
+- **Paper mode is the default**: real Coinbase prices, fake money. Nothing is bought.
+- **Live mode needs two switches**: `mode: live` in `config.yaml` **and** `TRADEBOT_LIVE_CONFIRMED=yes` in the environment.
+- **API keys come only from environment variables** (or a git-ignored `.env` file). Never commit them and never paste them into a chat. Create the Coinbase key with **View and Trade permissions only, never Transfer**, so a leaked key can't withdraw funds.
+- `python -m tradebot halt` stops new trades immediately (open trades are still managed). `resume` undoes it.
+- Stops are managed by the bot, not placed on the exchange. If the bot is offline, open trades are unprotected until it restarts.
+
+The news score and the "news tilt" in the simulation are simple models, not proof of an edge. Run it in paper mode for a few weeks and look at the journal before using real money.
+
+## Setup
+
+```bash
+git clone https://github.com/selcukenes777-droid/trading-bot.git
+cd trading-bot
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp config.example.yaml config.yaml   # edit budget, limits, hours
+cp .env.example .env                 # fill in on your own machine only
+```
+
+### Telegram approvals (recommended)
+
+1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token into `TELEGRAM_BOT_TOKEN` in `.env`.
+2. Send any message to your new bot, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy `chat.id` into `TELEGRAM_CHAT_ID`.
+3. Keep `approval.method: telegram` in `config.yaml`.
+
+For terminal approvals set `approval.method: console` (only useful while you're watching the terminal).
+
+### Coinbase API key (live mode only)
+
+Create a key at the Coinbase Developer Platform (portal.cdp.coinbase.com → API keys) with **View + Trade** permissions and the ECDSA signature type. Put the key name in `COINBASE_API_KEY` and the private key in `COINBASE_API_SECRET` (on one line, newlines written as `\n`).
+
+## Usage
+
+```bash
+python -m tradebot scan     # show news scores + 5,000-scenario results; never trades
+python -m tradebot once     # one cycle
+python -m tradebot run      # run forever
+python -m tradebot status   # open trades and today's P/L
+python -m tradebot halt     # stop opening trades
+python -m tradebot resume
+```
+
+## Config
+
+All settings are in `config.yaml` (see `config.example.yaml` for every option with comments). The main ones to set:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `mode` | `paper` | `paper` or `live` |
+| `quote_currency` | `GBP` | trade `BTC-GBP` etc. |
+| `risk.budget` | 100 | most money in trades at once |
+| `risk.max_position` | 25 | per trade |
+| `risk.max_daily_loss` | 10 | no new trades once today's loss reaches this |
+| `approval.day_start` / `day_end` | 08:00 / 22:00 | UK hours when it asks you first |
+| `simulation.scenarios` | 5000 | Monte Carlo scenarios per trade |
+| `simulation.take_profit_pct` / `stop_loss_pct` | 4 / 2.5 | exits |
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+## Layout
+
+| File | What it does |
+|---|---|
+| `tradebot/news.py` | fetch and parse RSS/Atom feeds |
+| `tradebot/sentiment.py` | score headlines per coin |
+| `tradebot/market.py` | public Coinbase prices and hourly candles |
+| `tradebot/montecarlo.py` | 5,000-scenario simulation |
+| `tradebot/risk.py` | positions, P/L, risk limits |
+| `tradebot/approval.py` | daytime window, Telegram / console approval |
+| `tradebot/broker.py` | paper broker and Coinbase Advanced Trade broker |
+| `tradebot/agent.py` | the cycle that ties it together |

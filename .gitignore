@@ -1,0 +1,13 @@
+# secrets: never commit
+.env
+*.pem
+*cdp_api_key*.json
+
+# bot data
+state/
+config.yaml
+
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
