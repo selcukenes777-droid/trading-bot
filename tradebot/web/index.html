@@ -127,6 +127,12 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem("tradebot_token") || "";
+// start.py opens the app with #token=... so you don't have to type the password.
+if (location.hash.startsWith("#token=")) {
+  token = decodeURIComponent(location.hash.slice(7));
+  localStorage.setItem("tradebot_token", token);
+  history.replaceState(null, "", location.pathname);
+}
 let status = null;
 let tab = "home";
 

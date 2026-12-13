@@ -23,6 +23,10 @@ Everything it decides is logged to `state/journal-<mode>.jsonl` (headlines, simu
 
 The news score and the "news tilt" in the simulation are simple models, not proof of an edge. Run it in paper mode for a few weeks and look at the journal before using real money.
 
+## Run it on your own computer (easiest start)
+
+See **[docs/LOCAL.md](docs/LOCAL.md)**: install Python, then double-click `start.bat` (Windows) or `start.command` (Mac). It sets everything up, starts in paper mode and opens the app in your browser.
+
 ## Run it in the cloud 24/7
 
 See **[docs/DEPLOY.md](docs/DEPLOY.md)**: a step-by-step guide for a £5-a-month DigitalOcean server in London, with automatic restarts and HTTPS for the phone app.
