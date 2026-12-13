@@ -64,6 +64,10 @@ def main() -> None:
         if os.name != "nt":
             env.chmod(0o600)
 
+    if "--setup-only" in sys.argv:
+        step("Setup done")
+        return
+
     token = ""
     for line in env.read_text().splitlines():
         if line.startswith("TRADEBOT_APP_TOKEN="):
@@ -81,7 +85,11 @@ def main() -> None:
         time.sleep(4)
         webbrowser.open(f"{url}/#token={token}")
 
-    threading.Thread(target=open_browser, daemon=True).start()
+    if not os.getenv("CODESPACES"):  # Codespaces opens the app itself
+        threading.Thread(target=open_browser, daemon=True).start()
+    else:
+        print(" In Codespaces: the app opens in a new browser tab. If it doesn't, open the")
+        print(" PORTS tab below and click the globe icon next to 8080. Paste the password above.\n", flush=True)
     try:
         host = "0.0.0.0" if "--phone" in sys.argv else "127.0.0.1"
         subprocess.run([str(venv_python()), "-m", "tradebot", "app", "--host", host, "--port", str(PORT)])

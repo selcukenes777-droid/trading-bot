@@ -1,0 +1,14 @@
+{
+  // Lets you run the bot in your browser with GitHub Codespaces: nothing to install.
+  "name": "Trading bot",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "postCreateCommand": "python start.py --setup-only",
+  "postAttachCommand": "python start.py",
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": { "label": "Trading bot app", "onAutoForward": "openBrowser" }
+  },
+  "customizations": {
+    "codespaces": { "openFiles": ["docs/BROWSER.md"] }
+  }
+}

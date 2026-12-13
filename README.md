@@ -23,7 +23,11 @@ Everything it decides is logged to `state/journal-<mode>.jsonl` (headlines, simu
 
 The news score and the "news tilt" in the simulation are simple models, not proof of an edge. Run it in paper mode for a few weeks and look at the journal before using real money.
 
-## Run it on your own computer (easiest start)
+## Try it in your browser (nothing to download)
+
+Open **[codespaces.new/selcukenes777-droid/trading-bot](https://codespaces.new/selcukenes777-droid/trading-bot?quickstart=1)** while signed in to GitHub. It sets itself up and opens the app in paper mode. See [docs/BROWSER.md](docs/BROWSER.md). It's good for trying the bot, but it stops when idle, so it isn't for 24/7 use.
+
+## Run it on your own computer
 
 See **[docs/LOCAL.md](docs/LOCAL.md)**: install Python, then double-click `start.bat` (Windows) or `start.command` (Mac). It sets everything up, starts in paper mode and opens the app in your browser.
 
