@@ -28,7 +28,7 @@ def test_night_trade_buys_best_positive_coin_without_asking(tmp_path):
     assert list(agent.state.positions) == ["BTC"]  # ETH had bad news
     assert approver.asked == []
     pos = agent.state.positions["BTC"]
-    assert pos.cost == pytest.approx(25.0)
+    assert pos.cost == pytest.approx(100.0)
 
 
 def test_daytime_asks_and_respects_no(tmp_path):

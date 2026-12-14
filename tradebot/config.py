@@ -50,7 +50,7 @@ class SimulationConfig:
     horizon_hours: int = 24  # max time a position is held
     history_hours: int = 2160  # 90 days of hourly candles to learn from
     block_size: int = 6  # bootstrap blocks of 6h keep short-term momentum
-    take_profit_pct: float = 4.0
+    take_profit_pct: float = 50.0
     stop_loss_pct: float = 2.5
     fee_pct_per_side: float = 0.6  # Coinbase Advanced taker fee, check your tier
     # How much positive news is assumed to tilt the price, in basis points per
@@ -78,10 +78,10 @@ class DecisionConfig:
 
 @dataclass
 class RiskConfig:
-    budget: float = 100.0  # total money the bot may have in trades, in quote currency
-    max_position: float = 25.0  # per trade
-    max_open_positions: int = 3
-    max_daily_loss: float = 10.0  # stop opening trades once today's loss hits this
+    budget: float = 500.0  # total money the bot may have in trades, in quote currency
+    max_position: float = 100.0  # per trade
+    max_open_positions: int = 5
+    max_daily_loss: float = 100.0  # stop opening trades once today's loss hits this
     cooldown_hours: float = 12.0  # don't re-buy a coin this soon after exiting
 
 

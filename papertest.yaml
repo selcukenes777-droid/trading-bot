@@ -12,9 +12,9 @@ state_dir: papertest-state/careful
 
 risk:
   budget: 200
-  max_position: 50
-  max_open_positions: 4
-  max_daily_loss: 20
+  max_position: 100
+  max_open_positions: 5
+  max_daily_loss: 100
   cooldown_hours: 12
 
 approval:

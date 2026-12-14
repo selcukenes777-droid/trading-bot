@@ -18,7 +18,7 @@ simulation:
   scenarios: 5000      # Monte Carlo scenarios run before every trade
   horizon_hours: 24    # max holding time
   history_hours: 720   # learn volatility from the last 30 days
-  take_profit_pct: 4.0
+  take_profit_pct: 50.0
   stop_loss_pct: 2.5
   fee_pct_per_side: 0.6
   news_drift_bps_per_hour: 2.0   # assumed effect of +1.0 news; an assumption, not a fact
@@ -36,10 +36,10 @@ decision:
   max_cvar_pct: 4.0
 
 risk:                  # TODO enes: set your real numbers
-  budget: 100          # total money the bot may have in trades at once
-  max_position: 25     # per trade
-  max_open_positions: 3
-  max_daily_loss: 10   # no new trades once today's loss (UK date) reaches this
+  budget: 500          # total money the bot may have in trades at once
+  max_position: 100    # per trade
+  max_open_positions: 5
+  max_daily_loss: 100  # no new trades once today's loss (UK date) reaches this
   cooldown_hours: 12
 
 approval:

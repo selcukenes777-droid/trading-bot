@@ -116,7 +116,7 @@ def test_settings_update_validates_and_persists(app):
     assert call("/api/settings", {"mode": "live"})[0] == 400
     # invalid values change nothing
     assert call("/api/settings", {"risk.max_position": 10_000, "risk.budget": 1})[0] == 400
-    assert cfg.risk.budget == 100
+    assert cfg.risk.budget == 500
     reloaded = load_overrides(Config(state_dir=cfg.state_dir))
     assert reloaded.risk.max_daily_loss == 5
 
