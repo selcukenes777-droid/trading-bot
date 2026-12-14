@@ -36,7 +36,7 @@ decision:
   max_cvar_pct: 4.0
 
 risk:                  # TODO enes: set your real numbers
-  budget: 500          # total money the bot may have in trades at once
+  budget: 300          # total money the bot may have in trades at once
   max_position: 100    # per trade
   max_open_positions: 5
   max_daily_loss: 100  # no new trades once today's loss (UK date) reaches this

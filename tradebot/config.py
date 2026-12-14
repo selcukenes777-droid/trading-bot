@@ -78,7 +78,7 @@ class DecisionConfig:
 
 @dataclass
 class RiskConfig:
-    budget: float = 500.0  # total money the bot may have in trades, in quote currency
+    budget: float = 300.0  # total money the bot may have in trades, in quote currency
     max_position: float = 100.0  # per trade
     max_open_positions: int = 5
     max_daily_loss: float = 100.0  # stop opening trades once today's loss hits this
