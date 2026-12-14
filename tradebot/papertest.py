@@ -80,6 +80,17 @@ def report(agent: Agent, meta: dict, now: datetime) -> str:
             lines.append(f"| {c.coin} | {money(c.cost)} | {signed(c.pnl)} | {c.reason} | "
                          f"{datetime.fromisoformat(c.closed_at).astimezone(tz):%a %H:%M} |")
         lines.append("")
+    sents = getattr(agent, "last_sentiments", None)
+    if sents:
+        n = agent.cfg.news
+        rows = sorted(sents.values(), key=lambda c: -c.score)
+        lines += [f"## News right now ({getattr(agent, 'last_article_count', 0)} headlines from the last {n.lookback_hours:.0f}h)", "",
+                  "| Coin | Score (-1 to +1) | Articles | Top headline |", "|---|---|---|---|"]
+        for c in rows:
+            if c.articles:
+                head = (c.headlines[0] if c.headlines else "").replace("|", "/")[:90]
+                lines.append(f"| {c.coin} | {c.score:+.2f} | {c.articles} | {head} |")
+        lines += ["", f"_A coin needs a score of at least {n.min_sentiment:+.2f} from {n.min_articles}+ articles before the 5,000-scenario check runs._", ""]
     sims = []
     if agent.journal_path.exists():
         for line in agent.journal_path.read_text().splitlines()[-200:]:

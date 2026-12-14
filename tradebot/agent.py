@@ -130,6 +130,8 @@ class Agent:
         n, s, d = self.cfg.news, self.cfg.simulation, self.cfg.decision
         articles = self.news_fetcher(n.feeds, n.lookback_hours)
         sentiments = score_coins(articles, self.cfg.coins, n.half_life_hours, now)
+        self.last_sentiments = sentiments
+        self.last_article_count = len(articles)
         positive = sorted(
             (cs for cs in sentiments.values() if cs.articles >= n.min_articles and cs.score >= n.min_sentiment),
             key=lambda cs: -cs.score,
