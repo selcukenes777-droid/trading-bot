@@ -34,7 +34,7 @@ def coin_universe(cfg: Config, market) -> dict[str, list[str]]:
     except Exception as exc:
         log.warning("Couldn't list Coinbase coins (%s); using the default list", exc)
         return dict(DEFAULT_COINS)
-    rows = []
+    rows, below = [], []
     for p in products:
         if (p.get("quote_currency_id") != cfg.quote_currency or p.get("status") != "online"
                 or p.get("trading_disabled") or p.get("is_disabled") or p.get("cancel_only")
@@ -48,9 +48,13 @@ def coin_universe(cfg: Config, market) -> dict[str, list[str]]:
         except ValueError:
             vol = 0
         if vol < cfg.min_volume_24h:
+            below.append((vol, sym))
             continue
         rows.append((vol, sym, p.get("base_name", "")))
     rows.sort(reverse=True)
+    below.sort(reverse=True)
+    if below:
+        log.info("Too little trading to watch: %s", ", ".join(f"{s} ({v:,.0f})" for v, s in below[:15]))
     coins: dict[str, list[str]] = {}
     for _, sym, name in rows[: cfg.max_coins]:
         aliases = DEFAULT_COINS.get(sym) or _aliases(sym, name)
