@@ -48,7 +48,7 @@ class NewsConfig:
 class SimulationConfig:
     scenarios: int = 5000
     horizon_hours: int = 24  # max time a position is held
-    history_hours: int = 720  # 30 days of hourly candles to learn volatility from
+    history_hours: int = 2160  # 90 days of hourly candles to learn from
     block_size: int = 6  # bootstrap blocks of 6h keep short-term momentum
     take_profit_pct: float = 4.0
     stop_loss_pct: float = 2.5
@@ -57,6 +57,16 @@ class SimulationConfig:
     # hour at a sentiment of +1.0. This is an ASSUMPTION, not a measured edge.
     news_drift_bps_per_hour: float = 2.0
     seed: int | None = None
+
+
+@dataclass
+class ChartConfig:
+    enabled: bool = True
+    rsi_period: int = 14
+    dip_rsi: float = 35.0  # below this = a dip: may buy even without news (if news isn't bad)
+    spike_rsi: float = 70.0  # above this = price spiked: never buy, and sell open winners
+    trail_start_pct: float = 2.0  # once a trade is up this much...
+    trail_pct: float = 1.5  # ...sell if it falls this much from its highest point
 
 
 @dataclass
@@ -93,13 +103,14 @@ class Config:
     # "auto" = every coin Coinbase lists against quote_currency with enough daily trading
     # (see min_volume_24h). Or a fixed {SYMBOL: [names...]} list.
     coins: dict[str, list[str]] | str = "auto"
-    min_volume_24h: float = 250_000.0  # in quote currency; skips tiny, illiquid coins
+    min_volume_24h: float = 25_000.0  # in quote currency; skips tiny, illiquid coins
     max_coins: int = 80
     cycle_minutes: float = 30.0  # how often to look for new trades
     exit_check_minutes: float = 2.0  # how often to check stop-loss / take-profit
     state_dir: str = "state"
     news: NewsConfig = field(default_factory=NewsConfig)
     simulation: SimulationConfig = field(default_factory=SimulationConfig)
+    chart: ChartConfig = field(default_factory=ChartConfig)
     decision: DecisionConfig = field(default_factory=DecisionConfig)
     risk: RiskConfig = field(default_factory=RiskConfig)
     approval: ApprovalConfig = field(default_factory=ApprovalConfig)
@@ -180,6 +191,11 @@ EDITABLE: dict[str, type] = {
     "approval.trade_at_night": bool,
     "simulation.take_profit_pct": float,
     "simulation.stop_loss_pct": float,
+    "chart.enabled": bool,
+    "chart.dip_rsi": float,
+    "chart.spike_rsi": float,
+    "chart.trail_start_pct": float,
+    "chart.trail_pct": float,
     "decision.min_prob_profit": float,
     "decision.min_expected_return_pct": float,
 }

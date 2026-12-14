@@ -12,6 +12,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .approval import make_approver, needs_permission
+from .chart import ChartView, read_chart, similar_moments
 from .broker import CoinbaseBroker, PaperBroker
 from .config import Config
 from .market import MarketData
@@ -32,6 +33,7 @@ class Candidate:
     sim: SimResult
     price: float
     fail_reason: str | None = None
+    chart: "ChartView | None" = None
 
     @property
     def passes(self) -> bool:
@@ -85,11 +87,18 @@ class Agent:
                 log.warning("Price check failed for %s: %s", coin, exc)
                 continue
             prices[coin] = price
+            ch = self.cfg.chart
+            if pos.peak_price is None or price > pos.peak_price:
+                pos.peak_price = price
+                self._save()
             reason = None
             if price >= pos.take_profit_price:
                 reason = "take-profit"
             elif price <= pos.stop_loss_price:
                 reason = "stop-loss"
+            elif (ch.enabled and pos.peak_price >= pos.entry_price * (1 + ch.trail_start_pct / 100)
+                  and price <= pos.peak_price * (1 - ch.trail_pct / 100)):
+                reason = "trailing stop (sold near the high)"
             elif now >= datetime.fromisoformat(pos.expires_at):
                 reason = "time limit"
             if not reason:
@@ -118,6 +127,23 @@ class Agent:
         )
         return trade
 
+    def sell_into_strength(self, now: datetime, prices: dict[str, float]) -> None:
+        """Sell a winning trade when its chart says the price has spiked (RSI high)."""
+        ch, fee = self.cfg.chart, self.cfg.simulation.fee_pct_per_side
+        if not ch.enabled:
+            return
+        for coin, pos in list(self.state.positions.items()):
+            price = prices.get(coin)
+            if price is None or price < pos.entry_price * (1 + 2 * fee / 100):
+                continue  # only sell into strength when it's a profit after fees
+            try:
+                view = read_chart(self.market.hourly_closes(pos.product_id, 120), ch.rsi_period, ch.dip_rsi, ch.spike_rsi)
+            except Exception:
+                continue
+            if view.setup == "spike":
+                self._close(coin, f"sold high (RSI {view.rsi:.0f})", now)
+                prices.pop(coin, None)
+
     def close_now(self, coin: str) -> ClosedTrade:
         """Sell a position immediately (the app's "Sell now" button)."""
         trade = self._close(coin, "manual", utcnow())
@@ -135,19 +161,44 @@ class Agent:
         sentiments = score_coins(articles, universe, n.half_life_hours, now)
         self.last_sentiments = sentiments
         self.last_article_count = len(articles)
-        positive = sorted(
-            (cs for cs in sentiments.values() if cs.articles >= n.min_articles and cs.score >= n.min_sentiment),
-            key=lambda cs: -cs.score,
-        )
-        log.info("Coins with positive news: %s", [(c.coin, round(c.score, 2), c.articles) for c in positive] or "none")
+        ch = self.cfg.chart
+        # Pick coins to check: clearly good news, or (if chart reading is on) a dip
+        # without bad news. Never buy a coin whose price has just spiked.
+        picks: list[tuple[CoinSentiment, ChartView | None]] = []
+        for coin in universe:
+            cs = sentiments[coin]
+            news_ok = cs.articles >= n.min_articles and cs.score >= n.min_sentiment
+            news_bad = cs.articles > 0 and cs.score < 0
+            view = None
+            if ch.enabled:
+                try:
+                    view = read_chart(self.market.hourly_closes(self.cfg.product_id(coin), 120),
+                                      ch.rsi_period, ch.dip_rsi, ch.spike_rsi)
+                except Exception as exc:
+                    log.debug("No chart for %s: %s", coin, exc)
+                    if not news_ok:
+                        continue
+                if view and view.setup == "spike":
+                    if news_ok:
+                        log.info("Skip %s: good news but price already spiked (RSI %.0f)", coin, view.rsi)
+                    continue
+            if news_ok or (view and view.setup == "dip" and not news_bad):
+                picks.append((cs, view))
+        self.last_charts = {cs.coin: v for cs, v in picks if v}
+        log.info("Coins to check: %s", [(cs.coin, round(cs.score, 2), v.setup if v else "-") for cs, v in picks] or "none")
         cands: list[Candidate] = []
-        for cs in positive:
+        for cs, view in picks:
             pid = self.cfg.product_id(cs.coin)
             try:
                 closes = self.market.hourly_closes(pid, s.history_hours)
             except Exception as exc:
                 log.warning("No market data for %s: %s", pid, exc)
                 continue
+            if len(closes) < 100:
+                continue
+            setup_starts = None
+            if view and view.setup == "dip":
+                setup_starts = similar_moments(closes[:-1], ch.rsi_period, ch.dip_rsi, s.horizon_hours)
             sim = simulate(
                 closes,
                 scenarios=s.scenarios,
@@ -156,21 +207,29 @@ class Agent:
                 take_profit_pct=s.take_profit_pct,
                 stop_loss_pct=s.stop_loss_pct,
                 fee_pct_per_side=s.fee_pct_per_side,
-                drift_per_hour=cs.score * s.news_drift_bps_per_hour / 10_000,
+                drift_per_hour=max(cs.score, 0) * s.news_drift_bps_per_hour / 10_000,
+                trail_start_pct=ch.trail_start_pct if ch.enabled else 0,
+                trail_pct=ch.trail_pct if ch.enabled else 0,
+                setup_starts=setup_starts,
                 seed=s.seed,
             )
             c = Candidate(cs.coin, pid, cs, sim, float(closes[-1]))
+            c.chart = view
             if sim.prob_profit < d.min_prob_profit:
                 c.fail_reason = f"P(profit) {sim.prob_profit:.0%} < {d.min_prob_profit:.0%}"
             elif sim.expected_return_pct < d.min_expected_return_pct:
                 c.fail_reason = f"expected {sim.expected_return_pct:+.2f}% < {d.min_expected_return_pct}%"
             elif sim.cvar95_pct < -d.max_cvar_pct:
                 c.fail_reason = f"worst-5% avg {sim.cvar95_pct:.2f}% beyond -{d.max_cvar_pct}%"
+            matches = int(len(setup_starts)) if setup_starts is not None else 0
             self._journal("simulated", coin=cs.coin, sentiment=cs.score, articles=cs.articles,
-                          headlines=cs.headlines, sim=sim.to_dict(), passed=c.passes, reason=c.fail_reason)
-            log.info("%s: %d scenarios, expected %+.2f%%, P(profit) %.0f%%, worst-5%% %.2f%% -> %s",
-                     cs.coin, sim.scenarios, sim.expected_return_pct, sim.prob_profit * 100,
-                     sim.cvar95_pct, "PASS" if c.passes else c.fail_reason)
+                          headlines=cs.headlines, sim=sim.to_dict(), passed=c.passes, reason=c.fail_reason,
+                          rsi=round(view.rsi, 1) if view else None, setup=view.setup if view else None,
+                          similar_moments=matches)
+            log.info("%s: news %+.2f, chart %s (RSI %s), %d scenarios%s: expected %+.2f%%, P(profit) %.0f%% -> %s",
+                     cs.coin, cs.score, view.setup if view else "-", f"{view.rsi:.0f}" if view else "-",
+                     sim.scenarios, f" from {matches} similar past dips" if matches >= 20 else "",
+                     sim.expected_return_pct, sim.prob_profit * 100, "PASS" if c.passes else c.fail_reason)
             cands.append(c)
         # Most profitable first; ties broken by most likely.
         cands.sort(key=lambda c: (c.passes, c.sim.expected_return_pct, c.sim.prob_profit), reverse=True)
@@ -255,6 +314,7 @@ class Agent:
         log.info("--- cycle %s (%s) mode=%s ---", local.strftime("%Y-%m-%d %H:%M %Z"), now.isoformat(), self.cfg.mode)
         self.last_cycle_at = now.isoformat()
         prices = self.manage_exits(now)
+        self.sell_into_strength(now, prices)
         self.try_enter(now, prices)
 
     def run_forever(self) -> None:

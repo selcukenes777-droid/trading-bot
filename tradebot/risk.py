@@ -23,6 +23,7 @@ class Position:
     opened_at: str
     expires_at: str
     order_id: str
+    peak_price: float | None = None  # highest price since buying (for the trailing stop)
 
 
 @dataclass

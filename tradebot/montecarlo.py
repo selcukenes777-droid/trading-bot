@@ -49,6 +49,9 @@ def simulate(
     stop_loss_pct: float = 2.5,
     fee_pct_per_side: float = 0.6,
     drift_per_hour: float = 0.0,
+    trail_start_pct: float = 0.0,
+    trail_pct: float = 0.0,
+    setup_starts: np.ndarray | None = None,
     seed: int | None = None,
 ) -> SimResult:
     rng = np.random.default_rng(seed)
@@ -58,11 +61,21 @@ def simulate(
     rets = rets - rets.mean() + drift_per_hour
 
     n = len(rets)
-    block_size = max(1, min(block_size, n))
-    n_blocks = -(-horizon_hours // block_size)
-    starts = rng.integers(0, n - block_size + 1, size=(scenarios, n_blocks))
-    idx = (starts[:, :, None] + np.arange(block_size)[None, None, :]).reshape(scenarios, -1)
-    paths = np.cumsum(rets[idx[:, :horizon_hours]], axis=1)  # log price relative to entry
+    setup = None
+    if setup_starts is not None:
+        setup = np.asarray(setup_starts, dtype=int)
+        setup = setup[(setup >= 0) & (setup + horizon_hours <= n)]
+    if setup is not None and len(setup) >= 20:
+        # Chart setup mode: replay the real 24h that followed past moments when the
+        # chart looked like it does now (e.g. the same kind of dip).
+        picks = rng.choice(setup, size=scenarios)
+        idx = picks[:, None] + np.arange(horizon_hours)[None, :]
+    else:
+        block_size = max(1, min(block_size, n))
+        n_blocks = -(-horizon_hours // block_size)
+        starts = rng.integers(0, n - block_size + 1, size=(scenarios, n_blocks))
+        idx = (starts[:, :, None] + np.arange(block_size)[None, None, :]).reshape(scenarios, -1)[:, :horizon_hours]
+    paths = np.cumsum(rets[idx], axis=1)  # log price relative to entry
 
     tp = np.log1p(take_profit_pct / 100)
     sl = np.log1p(-stop_loss_pct / 100)
@@ -72,7 +85,22 @@ def simulate(
     first_tp = np.where(hit_tp.any(axis=1), hit_tp.argmax(axis=1), big)
     first_sl = np.where(hit_sl.any(axis=1), hit_sl.argmax(axis=1), big)
 
+    if trail_pct > 0:
+        # Trailing stop: once up trail_start_pct, sell if it falls trail_pct from its peak.
+        peak = np.maximum.accumulate(paths, axis=1)
+        armed = peak >= np.log1p(trail_start_pct / 100)
+        hit_tr = armed & (paths <= peak + np.log1p(-trail_pct / 100))
+        first_tr = np.where(hit_tr.any(axis=1), hit_tr.argmax(axis=1), big)
+        tr_first = (first_tr < first_tp) & (first_tr < first_sl)
+        first_tp = np.where(tr_first, big, first_tp)
+        first_sl = np.where(tr_first, big, first_sl)
+    else:
+        first_tr = np.full(scenarios, big)
+        tr_first = np.zeros(scenarios, dtype=bool)
+
     exit_log = paths[:, -1].copy()
+    rows_all = np.arange(scenarios)
+    exit_log[tr_first] = paths[rows_all[tr_first], first_tr[tr_first]]
     tp_first = first_tp < first_sl
     sl_first = first_sl < first_tp  # ties (same hour) count as stop-loss: be pessimistic
     sl_first |= (first_sl == first_tp) & (first_sl < big)

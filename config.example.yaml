@@ -3,7 +3,7 @@
 mode: paper            # paper = fake money at real prices. live = REAL MONEY.
 quote_currency: GBP    # trade BTC-GBP, ETH-GBP, ... (use USD or USDC if you hold those)
 coins: auto            # every coin Coinbase lists in quote_currency with enough trading (below)
-min_volume_24h: 250000 # skip coins with less daily trading than this (in quote_currency)
+min_volume_24h: 25000  # skip coins with less daily trading than this (in quote_currency)
 cycle_minutes: 30      # how often to look for new trades
 exit_check_minutes: 2  # how often to check stop-loss / take-profit on open trades
 state_dir: state
@@ -22,6 +22,13 @@ simulation:
   stop_loss_pct: 2.5
   fee_pct_per_side: 0.6
   news_drift_bps_per_hour: 2.0   # assumed effect of +1.0 news; an assumption, not a fact
+
+chart:                 # read the price chart (RSI) as well as the news
+  enabled: true
+  dip_rsi: 35          # below this the price has dipped: may buy even without news (unless news is bad)
+  spike_rsi: 70        # above this the price has spiked: never buy; sell open winners
+  trail_start_pct: 2.0 # once a trade is up 2%...
+  trail_pct: 1.5       # ...sell if it drops 1.5% from its highest point
 
 decision:
   min_prob_profit: 0.55

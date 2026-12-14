@@ -5,11 +5,12 @@ A news-driven crypto trading agent for Coinbase.
 Every cycle (default: every 30 minutes) it:
 
 1. **Checks open trades** (every 2 minutes) and sells on take-profit, stop-loss, or when the holding time is up.
-2. **Watches every liquid coin on Coinbase** (all coins with at least £250k of trading a day against your currency; stablecoins and wrapped tokens skipped), and **reads crypto news** from RSS feeds (CoinDesk, Cointelegraph, Decrypt by default) and scores each coin from -1 (bad news) to +1 (good news). Newer headlines count more.
-3. **Runs 5,000 Monte Carlo scenarios** for every coin with clearly positive news. It replays blocks of the coin's real hourly price moves from the last 30 days, adds a small, configurable tilt for the good news, and trades each scenario exactly as the bot would (take-profit, stop-loss, time limit, fees on both sides).
-4. **Picks the most profitable trade that is also likely**: it must clear a minimum chance of profit (default 55%), a minimum expected return after fees (0.3%), and a limit on how bad the worst 5% of scenarios are. The highest expected return wins.
-5. **Trades fully automatically** by default, day and night. If you want, turn on `approval.ask_during_day` (or the switch in the app) and it asks you first between 08:00 and 22:00 UK time (BST/GMT handled), in the phone app, on Telegram, or in the terminal. No answer within 10 minutes means no trade.
-6. **Enforces hard risk limits**: total budget, size per trade, max open trades, a daily loss stop, and a cooldown per coin. The trade size is capped so that even a stop-loss with slippage stays within today's loss limit.
+2. **Watches every liquid coin on Coinbase** (all coins with at least £25k of trading a day against your currency; stablecoins and wrapped tokens skipped), and **reads crypto news** from RSS feeds (CoinDesk, Cointelegraph, Decrypt by default) and scores each coin from -1 (bad news) to +1 (good news). Newer headlines count more.
+3. **Reads the chart** (RSI on hourly prices): it looks at coins that just dipped even without news (as long as the news isn't bad), never buys a coin whose price just spiked, and sells winners into strength (when RSI spikes, or with a trailing stop once a trade is up 2%).
+4. **Runs 5,000 Monte Carlo scenarios** for every coin that passes steps 2–3. It replays the coin's real hourly price moves from the last 90 days (for a dip: the real 24 hours that followed past dips on that coin), adds a small, configurable tilt for good news, and trades each scenario exactly as the bot would (take-profit, stop-loss, trailing stop, time limit, fees on both sides).
+5. **Picks the most profitable trade that is also likely**: it must clear a minimum chance of profit (default 55%), a minimum expected return after fees (0.3%), and a limit on how bad the worst 5% of scenarios are. The highest expected return wins.
+6. **Trades fully automatically** by default, day and night. If you want, turn on `approval.ask_during_day` (or the switch in the app) and it asks you first between 08:00 and 22:00 UK time (BST/GMT handled), in the phone app, on Telegram, or in the terminal. No answer within 10 minutes means no trade.
+7. **Enforces hard risk limits**: total budget, size per trade, max open trades, a daily loss stop, and a cooldown per coin. The trade size is capped so that even a stop-loss with slippage stays within today's loss limit.
 
 Everything it decides is logged to `state/journal-<mode>.jsonl` (headlines, simulation numbers, approvals, fills).
 
