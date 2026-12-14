@@ -1,0 +1,22 @@
+# "Active" version of the 1-week paper test: believes news more and trades more often.
+# Real prices and real news, FAKE money. Never uses API keys.
+mode: paper
+quote_currency: GBP
+state_dir: papertest-state/active
+
+risk:
+  budget: 200
+  max_position: 50
+  max_open_positions: 4
+  max_daily_loss: 20
+  cooldown_hours: 12
+
+approval:
+  method: none          # fully automatic
+
+simulation:
+  news_drift_bps_per_hour: 30   # assumes good news pushes prices up much more
+
+decision:
+  min_prob_profit: 0.5
+  min_expected_return_pct: 0.0

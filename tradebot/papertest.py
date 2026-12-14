@@ -52,9 +52,15 @@ def report(agent: Agent, meta: dict, now: datetime) -> str:
     started = datetime.fromisoformat(meta["started_at"])
     ends = started + timedelta(days=meta["days"])
     wins = sum(1 for c in st.closed if c.pnl > 0)
-    status = "Finished" if meta.get("finished") else f"Running: day {min(meta['days'], (now - started).days + 1)} of {meta['days']}"
+    days = int(meta["days"]) if float(meta["days"]).is_integer() else meta["days"]
+    status = "Finished" if meta.get("finished") else f"Running: day {min(days, (now - started).days + 1)} of {days}"
+    btc = ""
+    try:
+        btc = f" · BTC now {q}{agent.market.price(cfg.product_id('BTC')):,.0f}"
+    except Exception as exc:
+        log.warning("Price check failed: %s", exc)
     lines = [
-        f"# 1-week paper trading test ({q}{start:,.0f}, fake money)",
+        f"# {meta.get('name', 'Paper test')}: {q}{start:,.0f} of fake money",
         "",
         f"**{status}** · started {started.astimezone(tz):%a %d %b %H:%M}, ends {ends.astimezone(tz):%a %d %b %H:%M} (UK time)",
         "",
@@ -63,7 +69,7 @@ def report(agent: Agent, meta: dict, now: datetime) -> str:
         f"- Trades closed: **{len(st.closed)}**" + (f", won {wins} of {len(st.closed)}" if st.closed else ""),
         f"- Realised profit/loss: **{signed(realized)}**",
         f"- Open trades: **{len(st.positions)}**" + (f" (worth {signed(unrealized)} right now)" if st.positions else ""),
-        f"- Last check: {now.astimezone(tz):%a %d %b %H:%M} UK time · runs so far: {meta.get('runs', 0)}",
+        f"- Last check: {now.astimezone(tz):%a %d %b %H:%M} UK time · runs so far: {meta.get('runs', 0)}{btc}",
         "",
     ]
     if open_rows:
@@ -97,6 +103,7 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="papertest.yaml")
     ap.add_argument("--days", type=float, default=7)
+    ap.add_argument("--name", default="Paper test")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
@@ -106,6 +113,7 @@ def main(argv: list[str] | None = None) -> None:
     now = utcnow()
     meta_path = Path(cfg.state_dir) / "test.json"
     meta = _load_meta(meta_path) or {"started_at": now.isoformat(), "days": args.days, "runs": 0}
+    meta["name"] = args.name
     agent = Agent(cfg, approver=AutoApprover())
 
     if not meta.get("finished"):

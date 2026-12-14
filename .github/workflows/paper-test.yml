@@ -1,4 +1,5 @@
-# 1-week paper trading test: £200 of FAKE money, real Coinbase prices and real news.
+# 1-week paper trading test: two bots with £200 of FAKE money each (careful = real defaults,
+# active = trades more), real Coinbase prices and real news.
 # Runs every 15 minutes, keeps its state in the Actions cache, and turns itself off after 7 days.
 # Results: Actions tab -> "Paper trading test" -> latest run -> Summary.
 name: Paper trading test
@@ -45,7 +46,10 @@ jobs:
 
       - name: Run one check (exits, news, 5,000 scenarios, maybe trade)
         id: test
-        run: python -m tradebot.papertest --config papertest.yaml --days 7
+        run: |
+          python -m tradebot.papertest --config papertest-active.yaml --days 7 --name "Active bot (trades more)"
+          echo -e "\n---\n" >> "$GITHUB_STEP_SUMMARY"
+          python -m tradebot.papertest --config papertest.yaml --days 7 --name "Careful bot (real default settings)"
 
       - name: Save test state
         if: always()

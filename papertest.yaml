@@ -1,8 +1,8 @@
-# Settings for the automatic 1-week paper trading test (GitHub Actions).
+# "Careful" version of the 1-week paper test: the real bot's default settings.
 # Real prices and real news, FAKE money. Never uses API keys.
 mode: paper
 quote_currency: GBP
-state_dir: papertest-state
+state_dir: papertest-state/careful
 
 risk:
   budget: 200
