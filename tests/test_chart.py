@@ -41,9 +41,9 @@ def test_trailing_stop_exit(tmp_path):
     agent = make_agent(tmp_path, market=market)
     agent.run_cycle(NOW)
     pos = agent.state.positions["BTC"]
-    market.prices["BTC-GBP"] = pos.entry_price * 1.035  # up 3.5%: trailing armed
+    market.prices["BTC-GBP"] = pos.entry_price * 1.05  # up 5%: trailing armed
     agent.manage_exits(NOW + timedelta(hours=1))
-    market.prices["BTC-GBP"] = pos.entry_price * 1.035 * 0.98  # falls 2% from the high
+    market.prices["BTC-GBP"] = pos.entry_price * 1.05 * 0.965  # falls 3.5% from the high
     agent.manage_exits(NOW + timedelta(hours=2))
     assert agent.state.closed[-1].reason.startswith("trailing stop")
     assert agent.state.closed[-1].pnl > 0

@@ -135,7 +135,7 @@ def main(argv=None):
              f"Just holding every coin through the newer 40%: {report['hold_test_avg_pct']:+.2f}% on average.", "",
              "| Settings | Older data: trades, win rate, avg per trade | Newer data: trades, win rate, avg per trade |",
              "|---|---|---|"]
-    for name, r in [("current", current)] + [(f"best #{i + 1}", r) for i, r in enumerate(top)]:
+    for name, r in [("old settings", current)] + [(f"best #{i + 1}", r) for i, r in enumerate(top)]:
         tr, te = r["train"], r["test"]
         lines.append(f"| {name}: {json.dumps(r['settings'])} | {tr['trades']}, {tr['win_rate']:.0%}, {tr['avg_pct']:+.2f}% "
                      f"| {te['trades']}, {te['win_rate']:.0%}, {te['avg_pct']:+.2f}% |")

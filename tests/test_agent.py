@@ -71,7 +71,7 @@ def test_time_exit_and_state_persists(tmp_path):
     agent.run_cycle(NOW)
     again = make_agent(tmp_path)
     assert "BTC" in again.state.positions
-    again.run_cycle(NOW + timedelta(hours=25))
+    again.run_cycle(NOW + timedelta(hours=73))
     assert again.state.closed[-1].reason == "time limit"
     # cooldown stops an immediate re-buy
     assert "BTC" not in again.state.positions

@@ -130,7 +130,7 @@ class Agent:
     def sell_into_strength(self, now: datetime, prices: dict[str, float]) -> None:
         """Sell a winning trade when its chart says the price has spiked (RSI high)."""
         ch, fee = self.cfg.chart, self.cfg.simulation.fee_pct_per_side
-        if not ch.enabled:
+        if not (ch.enabled and ch.sell_on_spike):
             return
         for coin, pos in list(self.state.positions.items()):
             price = prices.get(coin)

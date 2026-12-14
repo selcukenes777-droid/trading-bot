@@ -16,23 +16,24 @@ news:
 
 simulation:
   scenarios: 5000      # Monte Carlo scenarios run before every trade
-  horizon_hours: 24    # max holding time
+  horizon_hours: 72    # max holding time
   history_hours: 720   # learn volatility from the last 30 days
   take_profit_pct: 50.0
-  stop_loss_pct: 2.5
+  stop_loss_pct: 10.0
   fee_pct_per_side: 0.6
   news_drift_bps_per_hour: 2.0   # assumed effect of +1.0 news; an assumption, not a fact
 
 chart:                 # read the price chart (RSI) as well as the news
   enabled: true
-  dip_rsi: 35          # below this the price has dipped: may buy even without news (unless news is bad)
+  dip_rsi: 25          # below this the price has dipped: may buy even without news (unless news is bad)
   spike_rsi: 70        # above this the price has spiked: never buy; sell open winners
-  trail_start_pct: 2.0 # once a trade is up 2%...
-  trail_pct: 1.5       # ...sell if it drops 1.5% from its highest point
+  trail_start_pct: 4.0 # once a trade is up 4%...
+  trail_pct: 3.0       # ...sell if it drops 3% from its highest point
+  sell_on_spike: false # sell winners as soon as RSI spikes (backtest: better off)
 
 decision:
-  min_prob_profit: 0.55
-  min_expected_return_pct: 0.3
+  min_prob_profit: 0.5
+  min_expected_return_pct: 0.1
   max_cvar_pct: 4.0
 
 risk:                  # TODO enes: set your real numbers

@@ -47,11 +47,11 @@ class NewsConfig:
 @dataclass
 class SimulationConfig:
     scenarios: int = 5000
-    horizon_hours: int = 24  # max time a position is held
+    horizon_hours: int = 72  # max time a position is held
     history_hours: int = 2160  # 90 days of hourly candles to learn from
     block_size: int = 6  # bootstrap blocks of 6h keep short-term momentum
     take_profit_pct: float = 50.0
-    stop_loss_pct: float = 2.5
+    stop_loss_pct: float = 10.0
     fee_pct_per_side: float = 0.6  # Coinbase Advanced taker fee, check your tier
     # How much positive news is assumed to tilt the price, in basis points per
     # hour at a sentiment of +1.0. This is an ASSUMPTION, not a measured edge.
@@ -63,16 +63,17 @@ class SimulationConfig:
 class ChartConfig:
     enabled: bool = True
     rsi_period: int = 14
-    dip_rsi: float = 35.0  # below this = a dip: may buy even without news (if news isn't bad)
+    dip_rsi: float = 25.0  # below this = a dip: may buy even without news (if news isn't bad)
     spike_rsi: float = 70.0  # above this = price spiked: never buy, and sell open winners
-    trail_start_pct: float = 2.0  # once a trade is up this much...
-    trail_pct: float = 1.5  # ...sell if it falls this much from its highest point
+    trail_start_pct: float = 4.0  # once a trade is up this much...
+    trail_pct: float = 3.0  # ...sell if it falls this much from its highest point
+    sell_on_spike: bool = False  # sell a winner as soon as RSI spikes (backtest: better left off)
 
 
 @dataclass
 class DecisionConfig:
-    min_prob_profit: float = 0.55  # share of the 5,000 scenarios that must end in profit
-    min_expected_return_pct: float = 0.3  # after fees
+    min_prob_profit: float = 0.5  # share of the 5,000 scenarios that must end in profit
+    min_expected_return_pct: float = 0.1  # after fees
     max_cvar_pct: float = 4.0  # average loss in the worst 5% of scenarios
 
 
@@ -199,6 +200,8 @@ EDITABLE: dict[str, type] = {
     "chart.spike_rsi": float,
     "chart.trail_start_pct": float,
     "chart.trail_pct": float,
+    "chart.sell_on_spike": bool,
+    "simulation.horizon_hours": int,
     "decision.min_prob_profit": float,
     "decision.min_expected_return_pct": float,
 }
