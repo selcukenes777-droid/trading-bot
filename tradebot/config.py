@@ -100,6 +100,9 @@ class ApprovalConfig:
 class Config:
     mode: str = "paper"  # paper | live
     quote_currency: str = "GBP"
+    # Currency shown in reports. Set GBP while trading USD pairs to read results as a £ account
+    # (each trade's % gain is the same; GBP/USD moves during a trade are ignored).
+    account_currency: str | None = None
     # "auto" = every coin Coinbase lists against quote_currency with enough daily trading
     # (see min_volume_24h). Or a fixed {SYMBOL: [names...]} list.
     coins: dict[str, list[str]] | str = "auto"

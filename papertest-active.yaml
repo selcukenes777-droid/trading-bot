@@ -1,8 +1,13 @@
 # "Active" version of the 1-week paper test: believes news more and trades more often.
 # Real prices and real news, FAKE money. Never uses API keys.
 mode: paper
-quote_currency: GBP
-coins: auto            # all Coinbase GBP coins with enough daily trading
+# Coinbase lists only ~18 coins against pounds (no XRP), so the test trades the USD
+# markets (300+ coins) and reports the account in £: a trade's % gain is the same.
+quote_currency: USD
+account_currency: GBP
+coins: auto            # every Coinbase coin with enough daily trading
+min_volume_24h: 1000000  # at least $1m traded a day
+max_coins: 80
 state_dir: papertest-state/active
 
 risk:

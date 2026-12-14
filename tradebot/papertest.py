@@ -75,7 +75,7 @@ def snapshot(agent: Agent, meta: dict, now: datetime) -> dict:
 def report(agent: Agent, meta: dict, now: datetime) -> str:
     cfg, st = agent.cfg, agent.state
     tz = ZoneInfo(cfg.approval.timezone)
-    q = "£" if cfg.quote_currency == "GBP" else ""
+    q = "£" if (cfg.account_currency or cfg.quote_currency) == "GBP" else "$" if cfg.quote_currency in ("USD", "USDC") else ""
     money = lambda v: f"{'-' if v < 0 else ''}{q}{abs(v):,.2f}"  # noqa: E731
     signed = lambda v: ("+" if v >= 0 else "-") + f"{q}{abs(v):,.2f}"  # noqa: E731
     start = cfg.risk.budget
