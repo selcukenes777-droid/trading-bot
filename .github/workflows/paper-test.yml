@@ -25,7 +25,7 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
 
@@ -44,12 +44,22 @@ jobs:
           key: papertest-${{ github.run_id }}
           restore-keys: papertest-
 
-      - name: Run one check (exits, news, 5,000 scenarios, maybe trade)
+      # GitHub often runs schedules late or skips them, so each run checks every
+      # 10 minutes for ~50 minutes and then starts the next run itself (below).
+      - name: Check every 10 minutes (exits, news, 5,000 scenarios, maybe trade)
         id: test
         run: |
-          python -m tradebot.papertest --config papertest-active.yaml --days 7 --name "Active bot (trades more)"
-          echo -e "\n---\n" >> "$GITHUB_STEP_SUMMARY"
-          python -m tradebot.papertest --config papertest.yaml --days 7 --name "Careful bot (real default settings)"
+          REAL_SUMMARY="$GITHUB_STEP_SUMMARY"
+          export GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary.md"
+          for i in 1 2 3 4 5; do
+            : > "$GITHUB_STEP_SUMMARY"
+            python -m tradebot.papertest --config papertest-active.yaml --days 7 --name "Active bot (trades more)"
+            echo -e "\n---\n" >> "$GITHUB_STEP_SUMMARY"
+            python -m tradebot.papertest --config papertest.yaml --days 7 --name "Careful bot (real default settings)"
+            if grep -q "finished=true" "$GITHUB_OUTPUT"; then break; fi
+            if [ "$i" -lt 5 ]; then sleep 600; fi
+          done
+          cat "$GITHUB_STEP_SUMMARY" >> "$REAL_SUMMARY"
 
       - name: Save test state
         if: always()
@@ -67,7 +77,13 @@ jobs:
           retention-days: 90
 
       - name: Switch off after the week
-        if: steps.test.outputs.finished == 'true' && github.event_name == 'schedule'
+        if: steps.test.outputs.finished == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable paper-test.yml --repo "${{ github.repository }}"
+
+      - name: Start the next run
+        if: steps.test.outputs.finished != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/actions/workflows/paper-test.yml/dispatches" -f ref="${{ github.ref_name }}"
