@@ -30,6 +30,34 @@ def _load_meta(path: Path) -> dict:
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def snapshot(agent: Agent, meta: dict, now: datetime) -> dict:
+    """Machine-readable results (printed as one PAPERTEST_JSON line for the demo page)."""
+    cfg, st = agent.cfg, agent.state
+    start = cfg.risk.budget
+    realized = sum(c.pnl for c in st.closed)
+    open_rows, unrealized = [], 0.0
+    for coin, p in st.positions.items():
+        try:
+            price = agent.broker.price(p.product_id)
+        except Exception:
+            price = p.entry_price
+        val = p.size * price * (1 - cfg.simulation.fee_pct_per_side / 100)
+        unrealized += val - p.cost
+        open_rows.append({"coin": coin, "cost": round(p.cost, 2), "pnl": round(val - p.cost, 2), "opened_at": p.opened_at})
+    sents = getattr(agent, "last_sentiments", {}) or {}
+    return {
+        "name": meta.get("name"), "start": start, "value": round(start + realized + unrealized, 2),
+        "realized": round(realized, 2), "started_at": meta["started_at"], "days": meta["days"],
+        "finished": bool(meta.get("finished")), "runs": meta.get("runs", 0), "checked_at": now.isoformat(),
+        "open": open_rows,
+        "closed": [{"coin": c.coin, "cost": round(c.cost, 2), "pnl": round(c.pnl, 2), "reason": c.reason,
+                    "opened_at": c.opened_at, "closed_at": c.closed_at} for c in st.closed],
+        "news": [{"coin": c.coin, "score": round(c.score, 2), "articles": c.articles, "headline": (c.headlines or [""])[0][:140]}
+                 for c in sorted(sents.values(), key=lambda c: -c.score) if c.articles],
+        "headlines_total": getattr(agent, "last_article_count", 0),
+    }
+
+
 def report(agent: Agent, meta: dict, now: datetime) -> str:
     cfg, st = agent.cfg, agent.state
     tz = ZoneInfo(cfg.approval.timezone)
@@ -147,6 +175,7 @@ def main(argv: list[str] | None = None) -> None:
         with open(summary, "a") as f:
             f.write(text + "\n")
     print(text)
+    print("PAPERTEST_JSON " + json.dumps(snapshot(agent, meta, now), separators=(",", ":")))
     out = os.getenv("GITHUB_OUTPUT")
     if out:
         with open(out, "a") as f:
