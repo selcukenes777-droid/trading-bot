@@ -82,6 +82,11 @@
 
     <section id="tab-home">
       <div id="approvals"></div>
+      <div id="notifyCard" class="card hidden">
+        <strong>Get notified when a trade needs your OK</strong>
+        <div class="small muted" id="notifyHint" style="margin:4px 0 10px">You'll get a notification on this device. Tap it to approve or reject.</div>
+        <button class="btn-green" style="width:100%" onclick="enablePush()">Turn on notifications</button>
+      </div>
       <div id="haltBanner" class="banner warn hidden">Paused: the bot won't open new trades. Open trades are still watched.</div>
       <div class="card grid">
         <div class="stat"><div class="k">Today</div><div class="v" id="today"></div></div>
@@ -107,6 +112,15 @@
     </section>
 
     <section id="tab-settings" class="hidden">
+      <h2>Notifications</h2>
+      <div class="card">
+        <div id="pushStatus" class="small"></div>
+        <div class="row" style="margin-top:10px">
+          <button id="pushOn" class="btn-green" style="flex:1" onclick="enablePush()">Turn on</button>
+          <button id="pushTest" class="btn-ghost" style="flex:1" onclick="testPush()">Send a test</button>
+          <button id="pushOff" class="btn-ghost" style="flex:1" onclick="disablePush()">Turn off</button>
+        </div>
+      </div>
       <h2>Settings</h2>
       <div class="card" id="settingsForm"></div>
       <button class="btn-green" style="width:100%" onclick="saveSettings()">Save</button>
@@ -173,6 +187,7 @@ async function login() {
     $("login").classList.add("hidden");
     $("app").classList.remove("hidden");
     refresh();
+    updatePushUI();
   } catch (e) { if (e.message !== "auth") showLogin(e.message); }
 }
 function logout() { localStorage.removeItem("tradebot_token"); token = ""; showLogin(); }
@@ -312,6 +327,84 @@ async function toggleHalt() {
   refresh();
 }
 
+// ---------------------------------------------------------------- notifications
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+function b64ToBytes(b64) {
+  const s = atob((b64 + "=".repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+async function swReady() {
+  // serviceWorker.ready never settles if registration failed, so give up after a few seconds.
+  return Promise.race([navigator.serviceWorker.ready,
+    new Promise((_, rej) => setTimeout(() => rej(new Error("the app's background worker didn't start; reload the page")), 8000))]);
+}
+async function currentSub() {
+  if (!pushSupported()) return null;
+  const reg = await swReady();
+  return reg.pushManager.getSubscription();
+}
+async function updatePushUI() {
+  let msg, on = false;
+  if (!window.isSecureContext) msg = "Notifications need the app's https:// address (or 127.0.0.1 on this computer).";
+  else if (isIOS && !standalone) msg = "On iPhone: tap Share, then Add to Home Screen, open the app from there, and then turn on notifications.";
+  else if (!pushSupported()) msg = "This browser can't show notifications.";
+  else if (Notification.permission === "denied") msg = "Notifications are blocked for this site. Allow them in your browser or phone settings.";
+  else {
+    on = !!(await currentSub().catch(() => null));
+    msg = on ? "On for this device ✅" : "Off for this device.";
+  }
+  $("pushStatus").textContent = msg;
+  const canTurnOn = !on && pushSupported() && window.isSecureContext && !(isIOS && !standalone) && Notification.permission !== "denied";
+  $("pushOn").classList.toggle("hidden", !canTurnOn);
+  $("pushTest").classList.toggle("hidden", !on);
+  $("pushOff").classList.toggle("hidden", !on);
+  $("notifyCard").classList.toggle("hidden", on || window.Notification?.permission === "denied");
+  if (isIOS && !standalone) $("notifyHint").textContent = "On iPhone: tap Share, then Add to Home Screen. Open the app from your home screen, and turn on notifications there.";
+}
+async function enablePush() {
+  try {
+    if (isIOS && !standalone) return updatePushUI();
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") return updatePushUI();
+    const { key } = await api("/api/push/key");
+    const reg = await swReady();
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+    await api("/api/push/subscribe", sub.toJSON());
+    await api("/api/push/test", {});
+  } catch (e) { setErr("Couldn't turn on notifications: " + e.message); }
+  updatePushUI();
+}
+async function disablePush() {
+  try {
+    const sub = await currentSub();
+    if (sub) { await api("/api/push/unsubscribe", { endpoint: sub.endpoint }); await sub.unsubscribe(); }
+  } catch (e) { setErr(e.message); }
+  updatePushUI();
+}
+async function testPush() {
+  try { const r = await api("/api/push/test", {}); if (!r.sent) setErr("No device got it. Try turning notifications off and on."); }
+  catch (e) { setErr(e.message); }
+}
+
+function showTab(name) {
+  const b = document.querySelector(`nav button[data-tab="${name}"]`);
+  if (b) b.click();
+}
+function routeHash() {
+  const h = location.hash.slice(1);
+  if (h === "trades") showTab("trades");
+  else if (h === "approvals") { showTab("home"); window.scrollTo(0, 0); }
+}
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if (e.data && e.data.type === "open") { history.replaceState(null, "", new URL(e.data.url).hash || "#"); routeHash(); refresh(); }
+  });
+}
+window.addEventListener("hashchange", routeHash);
+
 async function refresh() {
   if (!token) return showLogin();
   try {
@@ -336,7 +429,7 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
 $("pw").addEventListener("keydown", (e) => { if (e.key === "Enter") login(); });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-if (token) { $("app").classList.remove("hidden"); refresh(); } else showLogin();
+if (token) { $("app").classList.remove("hidden"); refresh(); routeHash(); updatePushUI(); } else showLogin();
 setInterval(refresh, 10000);
 setInterval(tickExpiry, 1000);
 </script>

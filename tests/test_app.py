@@ -160,3 +160,43 @@ def test_login_guard_locks_out_after_failures():
         g.fail("1.2.3.4")
     assert g.locked("1.2.3.4")
     assert not g.locked("5.6.7.8")
+
+
+def test_push_subscribe_and_notify_on_approval(app, monkeypatch):
+    call, agent, cfg = app
+    from tradebot.app import approval_notification
+
+    code, info = call("/api/push/key")
+    assert code == 200 and len(info["key"]) > 80 and info["devices"] == 0
+    sub = {"endpoint": "https://push.example.com/abc", "keys": {"p256dh": "x" * 20, "auth": "y" * 10}}
+    assert call("/api/push/subscribe", sub)[1]["devices"] == 1
+    assert call("/api/push/subscribe", {"endpoint": "http://bad"})[0] == 400
+
+    sent = []
+    import pywebpush
+    monkeypatch.setattr(pywebpush, "webpush", lambda s, data, **kw: sent.append(json.loads(data)))
+    assert call("/api/push/test", {})[1] == {"sent": 1}
+    assert sent[-1]["title"] == "Trading bot"
+
+    text = approval_notification("[PAPER] Proposed BUY BTC-GBP: 25.00 GBP at ~1\nNews...\n  expected +1.00%, P(profit) 60%")
+    assert text.startswith("[PAPER] BUY BTC-GBP") and "expected +1.00%" in text
+
+    call("/api/push/unsubscribe", {"endpoint": sub["endpoint"]})
+    assert call("/api/push/key")[1]["devices"] == 0
+
+
+def test_approval_request_triggers_push(tmp_path):
+    from tradebot.app import wire_notifications
+
+    calls = []
+
+    class FakePush:
+        def send_async(self, title, body, **kw):
+            calls.append((title, body, kw))
+
+    appr = AppApprover()
+    wire_notifications(appr, FakePush())
+    assert appr.ask("[PAPER] Proposed BUY BTC-GBP: 1\n expected +1%", 0.05) is None
+    assert calls[0][0] == "Approve this trade?" and calls[0][2]["urgent"] is True
+    appr.notify("SOLD BTC")
+    assert calls[1] == ("Trading bot", "SOLD BTC", {"url": "/#trades"})

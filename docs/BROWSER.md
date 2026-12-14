@@ -15,5 +15,6 @@ The app's address only works for you while you're signed in to GitHub.
 
 - **It's free up to a limit:** a free GitHub account gets 120 core hours a month, which is about 60 hours of running this. See [GitHub's billing page](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces).
 - **It's for trying the bot, not for 24/7 trading.** A codespace stops when you close the tab or leave it idle (30 minutes by default). When it stops, the bot stops too. For 24/7 use, see [DEPLOY.md](DEPLOY.md).
+- Notifications work here too: tap **Turn on notifications** in the app (on a computer's browser; on a phone, use the cloud setup).
 - **Don't put real-money Coinbase keys in a codespace.** Use paper mode here.
 - To stop it yourself: github.com → your profile picture → **Your codespaces** → **⋯** → **Stop codespace**. Delete it there when you're done.

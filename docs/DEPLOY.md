@@ -62,7 +62,12 @@ The setup script also:
    - **iPhone:** in Safari, tap Share → **Add to Home Screen**.
    - **Android:** in Chrome, tap ⋮ → **Install app** (or *Add to Home screen*).
 
-It now opens like a normal app. During the day (08:00–22:00 UK time), trades waiting for your approval appear at the top with **Approve** and **Reject** buttons. Open the app now and then, because it doesn't send notifications yet. Set up Telegram (see the README) if you want a ping on your phone.
+It now opens like a normal app.
+
+4. **Turn on notifications:** open the app from your home screen and tap **Turn on notifications**, then **Allow**. When a trade needs your OK (08:00–22:00 UK time), your phone gets a notification. Tap it, and the app opens on the trade with **Approve** and **Reject** buttons. You also get a notification when the bot buys or sells.
+   - **iPhone:** notifications only work after you add the app to your home screen and open it from there (iOS 16.4 or newer).
+   - **Android:** works straight from Chrome too.
+   - You can turn them on for several devices (phone and laptop). Settings → Notifications has **Send a test**.
 
 ## Step 4: Let it paper-trade first
 

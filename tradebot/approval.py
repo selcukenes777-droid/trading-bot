@@ -125,9 +125,15 @@ class AutoApprover:
 class AppApprover:
     """Approvals shown in the web app. The app calls decide()."""
 
-    def __init__(self):
+    def __init__(self, on_request=None, on_notify=None):
         self.lock = threading.Lock()
         self.pending: dict[str, dict] = {}
+        self.on_request = on_request  # called (request_id, message) when a trade needs an answer
+        self.on_notify = on_notify  # called (message) for buys/sells
+
+    def notify(self, message: str) -> None:
+        if self.on_notify:
+            self.on_notify(message)
 
     def list_pending(self) -> list[dict]:
         with self.lock:
@@ -151,6 +157,11 @@ class AppApprover:
         with self.lock:
             self.pending[rid] = {"message": message, "expires_at": time.time() + timeout_s,
                                  "event": event, "answer": None}
+        if self.on_request:
+            try:
+                self.on_request(rid, message)
+            except Exception as exc:
+                log.warning("Approval notification failed: %s", exc)
         deadline = time.time() + timeout_s
         try:
             while time.time() < deadline and not event.is_set():

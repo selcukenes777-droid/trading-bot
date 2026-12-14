@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 from .agent import Agent
 from .approval import AppApprover, is_daytime
 from .config import Config, apply_overrides, editable_values, save_overrides
+from .push import PushNotifier
 from .risk import utcnow
 
 log = logging.getLogger(__name__)
@@ -66,10 +67,11 @@ class LoginGuard:
 class AppController:
     """Everything the app can see and do, independent of HTTP (easy to test)."""
 
-    def __init__(self, cfg: Config, agent: Agent, app_approver: AppApprover):
+    def __init__(self, cfg: Config, agent: Agent, app_approver: AppApprover, push: PushNotifier | None = None):
         self.cfg = cfg
         self.agent = agent
         self.approvals = app_approver
+        self.push = push or PushNotifier(cfg.state_dir)
         self._price_cache: dict[str, tuple[float, float]] = {}
         self._balance_cache: tuple[float, dict | None] = (0.0, None)
 
@@ -176,6 +178,28 @@ class AppController:
     def sell_now(self, coin: str) -> dict:
         return asdict(self.agent.close_now(coin))
 
+    def push_info(self) -> dict:
+        return {"key": self.push.public_key(), "devices": self.push.count()}
+
+    def push_test(self) -> dict:
+        sent = self.push.send("Trading bot", "Notifications are working ✅", url="/", tag="test")
+        return {"sent": sent}
+
+
+def approval_notification(message: str) -> str:
+    """Short notification text from the full approval message."""
+    lines = [l.strip() for l in message.splitlines() if l.strip()]
+    first = lines[0].replace("Proposed ", "") if lines else "A trade"
+    odds = next((l for l in lines if l.startswith("expected")), "")
+    return f"{first}\n{odds}\nTap to approve or reject.".strip()
+
+
+def wire_notifications(app_approver: AppApprover, push: PushNotifier) -> None:
+    app_approver.on_request = lambda rid, msg: push.send_async(
+        "Approve this trade?", approval_notification(msg), url="/#approvals", tag=f"approve-{rid}", urgent=True
+    )
+    app_approver.on_notify = lambda msg: push.send_async("Trading bot", msg, url="/#trades")
+
 
 def make_handler(ctrl: AppController, token: str, guard: LoginGuard | None = None,
                  trust_proxy: bool | None = None):
@@ -252,6 +276,7 @@ def make_handler(ctrl: AppController, token: str, guard: LoginGuard | None = Non
             if not self._authed():
                 return
             routes = {
+                "/api/push/key": ctrl.push_info,
                 "/api/status": ctrl.status,
                 "/api/trades": ctrl.trades,
                 "/api/simulations": lambda: ctrl.journal("simulated"),
@@ -283,6 +308,14 @@ def make_handler(ctrl: AppController, token: str, guard: LoginGuard | None = Non
                     self._json(200, {"ok": True})
                 elif path == "/api/settings":
                     self._json(200, ctrl.update_settings(body))
+                elif path == "/api/push/subscribe":
+                    ctrl.push.subscribe(body)
+                    self._json(200, {"ok": True, "devices": ctrl.push.count()})
+                elif path == "/api/push/unsubscribe":
+                    ctrl.push.unsubscribe(str(body.get("endpoint", "")))
+                    self._json(200, {"ok": True})
+                elif path == "/api/push/test":
+                    self._json(200, ctrl.push_test())
                 elif m := re.fullmatch(r"/api/approvals/([0-9a-f]{6,32})", path):
                     approve = body.get("approve")
                     if not isinstance(approve, bool):
@@ -308,9 +341,11 @@ def serve(cfg: Config, host: str, port: int, run_bot: bool = True) -> None:
     token = os.getenv(TOKEN_ENV, "")
     if len(token) < MIN_TOKEN_LEN:
         raise SystemExit(f"Set {TOKEN_ENV} to a password of at least {MIN_TOKEN_LEN} characters (in .env).")
+    push = PushNotifier(cfg.state_dir)
     app_approver = AppApprover()
+    wire_notifications(app_approver, push)
     agent = Agent(cfg, app_approver=app_approver)
-    ctrl = AppController(cfg, agent, app_approver)
+    ctrl = AppController(cfg, agent, app_approver, push)
     if run_bot:
         threading.Thread(target=agent.run_forever, name="bot", daemon=True).start()
     server = ThreadingHTTPServer((host, port), make_handler(ctrl, token))

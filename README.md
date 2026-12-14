@@ -66,7 +66,7 @@ python -m tradebot app      # runs the bot AND the app on http://127.0.0.1:8080
 
 Set `TRADEBOT_APP_TOKEN` in `.env` to a long password first (`python3 -c "import secrets; print(secrets.token_urlsafe(24))"`).
 
-The app shows today's and all-time profit, open trades (with a **Sell now** button), closed trades, the latest news scores and 5,000-scenario results, and lets you **pause/resume** the bot and change budget, limits and daytime hours. During the day, trades waiting for your OK appear at the top with **Approve / Reject** buttons. If Telegram is also set up, you get asked in both places and the first answer wins.
+The app shows today's and all-time profit, open trades (with a **Sell now** button), closed trades, the latest news scores and 5,000-scenario results, and lets you **pause/resume** the bot and change budget, limits and daytime hours. During the day, trades waiting for your OK appear at the top with **Approve / Reject** buttons, and with **notifications turned on** (one tap in the app) your phone gets a push notification that opens straight to the trade. No app store and no third-party service needed: it uses standard Web Push. On iPhone, add the app to your home screen first. If Telegram is also set up, you get asked in both places and the first answer wins.
 
 To use it on your phone, open it in the phone's browser and choose **Add to Home Screen**; it then opens like a normal app.
 
@@ -121,3 +121,4 @@ python -m pytest
 | `tradebot/broker.py` | paper broker and Coinbase Advanced Trade broker |
 | `tradebot/agent.py` | the cycle that ties it together |
 | `tradebot/app.py`, `tradebot/web/` | phone app (API + installable web page) |
+| `tradebot/push.py` | push notifications to your phone (Web Push) |
