@@ -1,0 +1,26 @@
+# Replays the chart rules on ~4 months of real Coinbase prices to pick the best settings.
+# Start it by hand: Actions -> "Backtest settings" -> Run workflow. Results are in the run Summary.
+name: Backtest settings
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Days of hourly prices to test on"
+        default: "120"
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python tools/backtest.py --config papertest.yaml --days "${{ inputs.days }}"
