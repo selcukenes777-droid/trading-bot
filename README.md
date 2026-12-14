@@ -23,6 +23,15 @@ Everything it decides is logged to `state/journal-<mode>.jsonl` (headlines, simu
 
 The news score and the "news tilt" in the simulation are simple models, not proof of an edge. Run it in paper mode for a few weeks and look at the journal before using real money.
 
+## 1-week paper trading test (runs by itself on GitHub)
+
+The workflow `.github/workflows/paper-test.yml` runs the bot every 15 minutes for 7 days with **£200 of fake money**, real Coinbase prices and real news, fully automatic. Nothing to install or host.
+
+- **See the results:** repo → **Actions** → **Paper trading test** → newest run → **Summary**.
+- It switches itself off after 7 days and keeps the final results as a download on that run.
+- **Start a fresh test:** Actions → Paper trading test → **Run workflow** → tick *Start a new test*.
+- Settings for the test are in `papertest.yaml`.
+
 ## Try it in your browser (nothing to download)
 
 Open **[codespaces.new/selcukenes777-droid/trading-bot](https://codespaces.new/selcukenes777-droid/trading-bot?quickstart=1)** while signed in to GitHub. It sets itself up and opens the app in paper mode. See [docs/BROWSER.md](docs/BROWSER.md). It's good for trying the bot, but it stops when idle, so it isn't for 24/7 use.

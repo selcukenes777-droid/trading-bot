@@ -1,0 +1,138 @@
+"""1-week paper trading test, made to run every ~15 minutes from GitHub Actions.
+
+    python -m tradebot.papertest [--config papertest.yaml] [--days 7]
+
+Each run: manage exits and look for a trade (fully automatic, fake money, real
+prices and news). After `days`, it sells everything at market price, marks the
+test finished, and writes a final report. Every run writes the report to
+results.md (and the GitHub Actions job summary).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from .agent import Agent
+from .approval import AutoApprover
+from .config import load_config
+from .risk import utcnow
+
+log = logging.getLogger(__name__)
+
+
+def _load_meta(path: Path) -> dict:
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def report(agent: Agent, meta: dict, now: datetime) -> str:
+    cfg, st = agent.cfg, agent.state
+    tz = ZoneInfo(cfg.approval.timezone)
+    q = "£" if cfg.quote_currency == "GBP" else ""
+    money = lambda v: f"{'-' if v < 0 else ''}{q}{abs(v):,.2f}"  # noqa: E731
+    signed = lambda v: ("+" if v >= 0 else "-") + f"{q}{abs(v):,.2f}"  # noqa: E731
+    start = cfg.risk.budget
+    realized = sum(c.pnl for c in st.closed)
+    unrealized, open_rows = 0.0, []
+    for coin, p in st.positions.items():
+        try:
+            price = agent.broker.price(p.product_id)
+        except Exception:
+            price = p.entry_price
+        value = p.size * price * (1 - cfg.simulation.fee_pct_per_side / 100)
+        unrealized += value - p.cost
+        open_rows.append(f"| {coin} | {money(p.cost)} | {signed(value - p.cost)} | {datetime.fromisoformat(p.opened_at).astimezone(tz):%a %H:%M} |")
+    value = start + realized + unrealized
+    pl = value - start
+    started = datetime.fromisoformat(meta["started_at"])
+    ends = started + timedelta(days=meta["days"])
+    wins = sum(1 for c in st.closed if c.pnl > 0)
+    status = "Finished" if meta.get("finished") else f"Running: day {min(meta['days'], (now - started).days + 1)} of {meta['days']}"
+    lines = [
+        f"# 1-week paper trading test ({q}{start:,.0f}, fake money)",
+        "",
+        f"**{status}** · started {started.astimezone(tz):%a %d %b %H:%M}, ends {ends.astimezone(tz):%a %d %b %H:%M} (UK time)",
+        "",
+        f"## Value now: {money(value)} ({signed(pl)}, {pl / start * 100:+.2f}%)",
+        "",
+        f"- Trades closed: **{len(st.closed)}**" + (f", won {wins} of {len(st.closed)}" if st.closed else ""),
+        f"- Realised profit/loss: **{signed(realized)}**",
+        f"- Open trades: **{len(st.positions)}**" + (f" (worth {signed(unrealized)} right now)" if st.positions else ""),
+        f"- Last check: {now.astimezone(tz):%a %d %b %H:%M} UK time · runs so far: {meta.get('runs', 0)}",
+        "",
+    ]
+    if open_rows:
+        lines += ["## Open trades", "", "| Coin | In | Now | Bought |", "|---|---|---|---|", *open_rows, ""]
+    if st.closed:
+        lines += ["## Closed trades", "", "| Coin | In | Result | Why | Sold |", "|---|---|---|---|---|"]
+        for c in reversed(st.closed):
+            lines.append(f"| {c.coin} | {money(c.cost)} | {signed(c.pnl)} | {c.reason} | "
+                         f"{datetime.fromisoformat(c.closed_at).astimezone(tz):%a %H:%M} |")
+        lines.append("")
+    sims = []
+    if agent.journal_path.exists():
+        for line in agent.journal_path.read_text().splitlines()[-200:]:
+            rec = json.loads(line)
+            if rec.get("event") == "simulated":
+                sims.append(rec)
+    if sims:
+        lines += ["## Latest news checks (5,000 scenarios each)", "",
+                  "| Time | Coin | News | Expected | Profit chance | Result |", "|---|---|---|---|---|---|"]
+        for r in reversed(sims[-8:]):
+            t = datetime.fromisoformat(r["ts"]).astimezone(tz)
+            lines.append(f"| {t:%a %H:%M} | {r['coin']} | {r['sentiment']:+.2f} ({r['articles']}) | "
+                         f"{r['sim']['expected_return_pct']:+.2f}% | {r['sim']['prob_profit']:.0%} | "
+                         f"{'bought' if r['passed'] else 'skipped'} |")
+        lines.append("")
+    lines.append("_Paper trading: real Coinbase prices and real news, no real money. Fees of 0.6% per side are included._")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default="papertest.yaml")
+    ap.add_argument("--days", type=float, default=7)
+    args = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    cfg = load_config(args.config)
+    if cfg.mode != "paper":
+        raise SystemExit("The tester only runs in paper mode.")
+    now = utcnow()
+    meta_path = Path(cfg.state_dir) / "test.json"
+    meta = _load_meta(meta_path) or {"started_at": now.isoformat(), "days": args.days, "runs": 0}
+    agent = Agent(cfg, approver=AutoApprover())
+
+    if not meta.get("finished"):
+        meta["runs"] = meta.get("runs", 0) + 1
+        if now >= datetime.fromisoformat(meta["started_at"]) + timedelta(days=meta["days"]):
+            for coin in list(agent.state.positions):
+                agent._close(coin, "test ended", now)
+            meta["finished"] = True
+            meta["finished_at"] = now.isoformat()
+            log.info("Test finished.")
+        else:
+            agent.run_cycle(now)
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    meta_path.write_text(json.dumps(meta, indent=2))
+
+    text = report(agent, meta, now)
+    (Path(cfg.state_dir) / "results.md").write_text(text)
+    summary = os.getenv("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as f:
+            f.write(text + "\n")
+    print(text)
+    out = os.getenv("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a") as f:
+            f.write(f"finished={'true' if meta.get('finished') else 'false'}\n")
+
+
+if __name__ == "__main__":
+    main()

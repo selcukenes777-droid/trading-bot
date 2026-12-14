@@ -1,0 +1,15 @@
+# Settings for the automatic 1-week paper trading test (GitHub Actions).
+# Real prices and real news, FAKE money. Never uses API keys.
+mode: paper
+quote_currency: GBP
+state_dir: papertest-state
+
+risk:
+  budget: 200
+  max_position: 50
+  max_open_positions: 4
+  max_daily_loss: 20
+  cooldown_hours: 12
+
+approval:
+  method: none          # fully automatic

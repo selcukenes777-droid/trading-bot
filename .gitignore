@@ -12,3 +12,4 @@ __pycache__/
 .venv/
 .installed
 .pytest_cache/
+papertest-state/

@@ -99,7 +99,7 @@ def fetch_news(feeds: list[str], lookback_hours: float, now: datetime | None = N
     out: list[Article] = []
     for url in feeds:
         try:
-            resp = requests.get(url, timeout=15, headers={"User-Agent": "tradebot/0.1"})
+            resp = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0 (compatible; tradebot/0.1; RSS reader)"})
             resp.raise_for_status()
             articles = parse_feed(resp.text, source=url)
         except Exception as exc:  # one bad feed should not stop the bot
