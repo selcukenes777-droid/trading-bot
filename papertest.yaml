@@ -2,6 +2,7 @@
 # Real prices and real news, FAKE money. Never uses API keys.
 mode: paper
 quote_currency: GBP
+coins: auto            # all Coinbase GBP coins with enough daily trading
 state_dir: papertest-state/careful
 
 risk:

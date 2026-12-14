@@ -2,6 +2,8 @@
 
 mode: paper            # paper = fake money at real prices. live = REAL MONEY.
 quote_currency: GBP    # trade BTC-GBP, ETH-GBP, ... (use USD or USDC if you hold those)
+coins: auto            # every coin Coinbase lists in quote_currency with enough trading (below)
+min_volume_24h: 250000 # skip coins with less daily trading than this (in quote_currency)
 cycle_minutes: 30      # how often to look for new trades
 exit_check_minutes: 2  # how often to check stop-loss / take-profit on open trades
 state_dir: state

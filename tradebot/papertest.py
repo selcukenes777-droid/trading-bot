@@ -55,6 +55,7 @@ def snapshot(agent: Agent, meta: dict, now: datetime) -> dict:
         "news": [{"coin": c.coin, "score": round(c.score, 2), "articles": c.articles, "headline": (c.headlines or [""])[0][:140]}
                  for c in sorted(sents.values(), key=lambda c: -c.score) if c.articles],
         "headlines_total": getattr(agent, "last_article_count", 0),
+        "coins_watched": getattr(agent, "last_universe", []),
     }
 
 

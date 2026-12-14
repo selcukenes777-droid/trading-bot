@@ -19,6 +19,7 @@ from .montecarlo import SimResult, simulate
 from .news import fetch_news
 from .risk import ClosedTrade, Position, RiskManager, State, utcnow
 from .sentiment import CoinSentiment, score_coins
+from .universe import coin_universe
 
 log = logging.getLogger(__name__)
 
@@ -129,7 +130,9 @@ class Agent:
         """Read news, then run the Monte Carlo check on every coin with positive news."""
         n, s, d = self.cfg.news, self.cfg.simulation, self.cfg.decision
         articles = self.news_fetcher(n.feeds, n.lookback_hours)
-        sentiments = score_coins(articles, self.cfg.coins, n.half_life_hours, now)
+        universe = coin_universe(self.cfg, self.market)
+        self.last_universe = list(universe)
+        sentiments = score_coins(articles, universe, n.half_life_hours, now)
         self.last_sentiments = sentiments
         self.last_article_count = len(articles)
         positive = sorted(

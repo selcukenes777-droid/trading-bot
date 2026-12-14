@@ -39,6 +39,11 @@ class MarketData:
             raise ValueError(f"No candles for {product_id}")
         return np.array([candles[k] for k in sorted(candles)], dtype=float)
 
+    def products(self) -> list[dict]:
+        """All spot products (public, no key)."""
+        data = self._get(BASE, {"product_type": "SPOT", "limit": "1000"})
+        return data.get("products", [])
+
     def price(self, product_id: str) -> float:
         data = self._get(f"{BASE}/{product_id}")
         return float(data["price"])

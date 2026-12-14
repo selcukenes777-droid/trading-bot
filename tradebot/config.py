@@ -90,7 +90,11 @@ class ApprovalConfig:
 class Config:
     mode: str = "paper"  # paper | live
     quote_currency: str = "GBP"
-    coins: dict[str, list[str]] = field(default_factory=lambda: dict(DEFAULT_COINS))
+    # "auto" = every coin Coinbase lists against quote_currency with enough daily trading
+    # (see min_volume_24h). Or a fixed {SYMBOL: [names...]} list.
+    coins: dict[str, list[str]] | str = "auto"
+    min_volume_24h: float = 250_000.0  # in quote currency; skips tiny, illiquid coins
+    max_coins: int = 80
     cycle_minutes: float = 30.0  # how often to look for new trades
     exit_check_minutes: float = 2.0  # how often to check stop-loss / take-profit
     state_dir: str = "state"
@@ -104,6 +108,8 @@ class Config:
         return f"{coin}-{self.quote_currency}"
 
     def validate(self) -> None:
+        if isinstance(self.coins, str) and self.coins != "auto":
+            raise ValueError("coins must be 'auto' or a list of coins")
         if self.mode not in ("paper", "live"):
             raise ValueError("mode must be 'paper' or 'live'")
         if self.approval.method not in ("console", "telegram", "app", "none"):

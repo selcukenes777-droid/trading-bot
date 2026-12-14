@@ -79,10 +79,20 @@ def score_text(text: str) -> float:
     return (pos - neg) / (pos + neg + 1.0)
 
 
+_RAW_TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
+
+
 def mentions(text: str, aliases: list[str]) -> bool:
+    """Lowercase aliases match any case; ALL-CAPS aliases are tickers and must appear in capitals."""
     toks = set(_tokens(text))
+    raw = None
     lowered = text.lower()
     for alias in aliases:
+        if alias.isupper():
+            raw = raw if raw is not None else set(_RAW_TOKEN_RE.findall(text))
+            if alias in raw:
+                return True
+            continue
         alias = alias.lower()
         if (" " in alias and alias in lowered) or alias in toks:
             return True
