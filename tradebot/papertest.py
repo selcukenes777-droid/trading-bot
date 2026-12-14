@@ -30,6 +30,18 @@ def _load_meta(path: Path) -> dict:
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def _recent_checks(agent: Agent, limit: int = 10) -> list[dict]:
+    out = []
+    if agent.journal_path.exists():
+        for line in agent.journal_path.read_text().splitlines()[-300:]:
+            r = json.loads(line)
+            if r.get("event") == "simulated":
+                out.append({"ts": r["ts"], "coin": r["coin"], "news": round(r["sentiment"], 2), "rsi": r.get("rsi"),
+                            "setup": r.get("setup"), "exp": round(r["sim"]["expected_return_pct"], 2),
+                            "prob": round(r["sim"]["prob_profit"], 3), "passed": r["passed"]})
+    return out[-limit:][::-1]
+
+
 def snapshot(agent: Agent, meta: dict, now: datetime) -> dict:
     """Machine-readable results (printed as one PAPERTEST_JSON line for the demo page)."""
     cfg, st = agent.cfg, agent.state
@@ -56,6 +68,7 @@ def snapshot(agent: Agent, meta: dict, now: datetime) -> dict:
                  for c in sorted(sents.values(), key=lambda c: -c.score) if c.articles],
         "headlines_total": getattr(agent, "last_article_count", 0),
         "coins_watched": getattr(agent, "last_universe", []),
+        "checks": _recent_checks(agent),
     }
 
 
