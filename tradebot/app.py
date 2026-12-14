@@ -23,7 +23,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .agent import Agent
-from .approval import AppApprover, is_daytime
+from .approval import AppApprover, is_daytime, needs_permission
 from .config import Config, apply_overrides, editable_values, save_overrides
 from .push import PushNotifier
 from .risk import utcnow
@@ -124,6 +124,7 @@ class AppController:
             "halted": state.halted,
             "now_local": local.strftime("%a %d %b %H:%M %Z"),
             "daytime": is_daytime(self.cfg.approval, now),
+            "asks_now": needs_permission(self.cfg.approval, now) is True,
             "approval_method": self.cfg.approval.method,
             "last_cycle_at": self.agent.last_cycle_at,
             "budget": self.cfg.risk.budget,

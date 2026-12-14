@@ -83,8 +83,8 @@
     <section id="tab-home">
       <div id="approvals"></div>
       <div id="notifyCard" class="card hidden">
-        <strong>Get notified when a trade needs your OK</strong>
-        <div class="small muted" id="notifyHint" style="margin:4px 0 10px">You'll get a notification on this device. Tap it to approve or reject.</div>
+        <strong>Get notified when the bot trades</strong>
+        <div class="small muted" id="notifyHint" style="margin:4px 0 10px">You'll get a notification on this device for every buy and sell (and for approvals, if you turn those on).</div>
         <button class="btn-green" style="width:100%" onclick="enablePush()">Turn on notifications</button>
       </div>
       <div id="haltBanner" class="banner warn hidden">Paused: the bot won't open new trades. Open trades are still watched.</div>
@@ -203,7 +203,7 @@ function renderHome() {
   $("invested").textContent = `${money(s.invested)} / ${money(s.budget)}`;
   $("winrate").textContent = s.trades_total ? `${Math.round((100 * s.wins) / s.trades_total)}% of ${s.trades_total}` : "–";
   $("meta").innerHTML =
-    `${esc(s.now_local)} · ${s.daytime ? "Daytime: asks you before buying" : "Night: trades on its own"}<br>` +
+    `${esc(s.now_local)} · ${s.asks_now ? "Asks you before buying" : "Fully automatic: trades on its own"}<br>` +
     `Today's loss ${money(s.todays_loss)} of ${money(s.max_daily_loss)} limit · last check ${when(s.last_cycle_at)}`;
   $("haltBanner").classList.toggle("hidden", !s.halted);
   $("haltBtn").textContent = s.halted ? "Resume trading" : "Pause new trades";
@@ -275,6 +275,7 @@ const LABELS = {
   "risk.max_open_positions": ["Max open trades", ""],
   "risk.max_daily_loss": ["Max loss per day", "No new trades once today's loss reaches this (UK date)"],
   "risk.cooldown_hours": ["Cooldown (hours)", "Wait before buying the same coin again"],
+  "approval.ask_during_day": ["Ask me before trading during the day", "Off = fully automatic, day and night. You still get a notification for every buy and sell."],
   "approval.day_start": ["Ask me from", "UK time, e.g. 08:00"],
   "approval.day_end": ["Ask me until", "UK time, e.g. 22:00"],
   "approval.timeout_minutes": ["Answer within (minutes)", "No answer = no trade"],
@@ -290,7 +291,7 @@ async function renderSettings() {
   $("settingsForm").innerHTML = Object.entries(settings).map(([k, v]) => {
     const [label, hint] = LABELS[k] || [k, ""];
     if (typeof v === "boolean")
-      return `<label><input type="checkbox" data-k="${k}" ${v ? "checked" : ""}>${esc(label)}</label>`;
+      return `<label><input type="checkbox" data-k="${k}" ${v ? "checked" : ""}>${esc(label)}</label>${hint ? `<div class="hint">${esc(hint)}</div>` : ""}`;
     const type = typeof v === "number" ? "number" : "text";
     return `<label for="s-${k}">${esc(label)}</label>
       <input id="s-${k}" data-k="${k}" type="${type}" step="any" inputmode="${type === "number" ? "decimal" : "text"}" value="${esc(v)}">

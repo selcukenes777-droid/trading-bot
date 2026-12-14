@@ -41,7 +41,8 @@ The first start takes a minute or two while it installs what it needs. Then:
 ## Step 4: Use it
 
 - The app is at **http://127.0.0.1:8080** while the bot is running.
-- From 08:00 to 22:00 UK time, trades wait for you to tap **Approve** or **Reject** in the app. If you don't answer within 10 minutes, there's no trade.
+- It's **fully automatic**: it buys and sells on its own, day and night, within your limits.
+- If you'd rather approve trades yourself during the day, open **Settings** and turn on *Ask me before trading during the day*. Trades then wait for you to tap **Approve** or **Reject**, and if you don't answer within 10 minutes there's no trade.
 - At night it trades on its own. In the app's **Settings**, you can turn off *Trade on its own at night*.
 - Settings also lets you change the budget, the daily loss limit and the hours.
 

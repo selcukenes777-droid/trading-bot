@@ -35,7 +35,8 @@ risk:                  # TODO enes: set your real numbers
 
 approval:
   timezone: Europe/London
-  day_start: "08:00"   # during these hours the bot asks you first
+  ask_during_day: false  # false = fully automatic. true = ask you before each trade between day_start and day_end
+  day_start: "08:00"
   day_end: "22:00"
   method: telegram     # telegram | app | console | none  (the app also shows approvals whenever it runs)
   timeout_minutes: 10  # no answer = no trade

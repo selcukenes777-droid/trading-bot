@@ -81,6 +81,7 @@ class ApprovalConfig:
     method: str = "console"  # console | telegram | app | none
     timeout_minutes: float = 10.0  # no answer = no trade
     trade_at_night: bool = True  # outside daytime hours, trade without asking
+    ask_during_day: bool = False  # True = ask you before each trade during day_start..day_end
 
 
 @dataclass
@@ -167,6 +168,7 @@ EDITABLE: dict[str, type] = {
     "approval.day_start": str,
     "approval.day_end": str,
     "approval.timeout_minutes": float,
+    "approval.ask_during_day": bool,
     "approval.trade_at_night": bool,
     "simulation.take_profit_pct": float,
     "simulation.stop_loss_pct": float,

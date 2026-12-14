@@ -17,6 +17,8 @@ def test_needs_permission():
     day = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
     night = datetime(2026, 12, 14, 2, 0, tzinfo=timezone.utc)
     cfg = ApprovalConfig()
+    assert needs_permission(cfg, day) is False  # fully automatic by default
+    cfg.ask_during_day = True
     assert needs_permission(cfg, day) is True
     assert needs_permission(cfg, night) is False
     cfg.trade_at_night = False

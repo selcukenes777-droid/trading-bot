@@ -8,7 +8,7 @@ Every cycle (default: every 30 minutes) it:
 2. **Reads crypto news** from RSS feeds (CoinDesk, Cointelegraph, Decrypt by default) and scores each coin from -1 (bad news) to +1 (good news). Newer headlines count more.
 3. **Runs 5,000 Monte Carlo scenarios** for every coin with clearly positive news. It replays blocks of the coin's real hourly price moves from the last 30 days, adds a small, configurable tilt for the good news, and trades each scenario exactly as the bot would (take-profit, stop-loss, time limit, fees on both sides).
 4. **Picks the most profitable trade that is also likely**: it must clear a minimum chance of profit (default 55%), a minimum expected return after fees (0.3%), and a limit on how bad the worst 5% of scenarios are. The highest expected return wins.
-5. **Asks you first during the day** (08:00–22:00 UK time by default, BST/GMT handled), in the phone app, on Telegram, or in the terminal. No answer within 10 minutes means no trade. At night it trades on its own (you can turn that off).
+5. **Trades fully automatically** by default, day and night. If you want, turn on `approval.ask_during_day` (or the switch in the app) and it asks you first between 08:00 and 22:00 UK time (BST/GMT handled), in the phone app, on Telegram, or in the terminal. No answer within 10 minutes means no trade.
 6. **Enforces hard risk limits**: total budget, size per trade, max open trades, a daily loss stop, and a cooldown per coin. The trade size is capped so that even a stop-loss with slippage stays within today's loss limit.
 
 Everything it decides is logged to `state/journal-<mode>.jsonl` (headlines, simulation numbers, approvals, fills).
@@ -66,7 +66,7 @@ python -m tradebot app      # runs the bot AND the app on http://127.0.0.1:8080
 
 Set `TRADEBOT_APP_TOKEN` in `.env` to a long password first (`python3 -c "import secrets; print(secrets.token_urlsafe(24))"`).
 
-The app shows today's and all-time profit, open trades (with a **Sell now** button), closed trades, the latest news scores and 5,000-scenario results, and lets you **pause/resume** the bot and change budget, limits and daytime hours. During the day, trades waiting for your OK appear at the top with **Approve / Reject** buttons, and with **notifications turned on** (one tap in the app) your phone gets a push notification that opens straight to the trade. No app store and no third-party service needed: it uses standard Web Push. On iPhone, add the app to your home screen first. If Telegram is also set up, you get asked in both places and the first answer wins.
+The app shows today's and all-time profit, open trades (with a **Sell now** button), closed trades, the latest news scores and 5,000-scenario results, and lets you **pause/resume** the bot and change budget, limits and daytime hours. If you've turned on daytime approvals, trades waiting for your OK appear at the top with **Approve / Reject** buttons, and with **notifications turned on** (one tap in the app) your phone gets a push notification that opens straight to the trade. No app store and no third-party service needed: it uses standard Web Push. On iPhone, add the app to your home screen first. If Telegram is also set up, you get asked in both places and the first answer wins.
 
 To use it on your phone, open it in the phone's browser and choose **Add to Home Screen**; it then opens like a normal app.
 
@@ -97,7 +97,8 @@ All settings are in `config.yaml` (see `config.example.yaml` for every option wi
 | `risk.budget` | 100 | most money in trades at once |
 | `risk.max_position` | 25 | per trade |
 | `risk.max_daily_loss` | 10 | no new trades once today's loss reaches this |
-| `approval.day_start` / `day_end` | 08:00 / 22:00 | UK hours when it asks you first |
+| `approval.ask_during_day` | false | true = ask you before each trade during the day |
+| `approval.day_start` / `day_end` | 08:00 / 22:00 | UK hours when it asks you (if turned on) |
 | `simulation.scenarios` | 5000 | Monte Carlo scenarios per trade |
 | `simulation.take_profit_pct` / `stop_loss_pct` | 4 / 2.5 | exits |
 

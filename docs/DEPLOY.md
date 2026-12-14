@@ -64,7 +64,7 @@ The setup script also:
 
 It now opens like a normal app.
 
-4. **Turn on notifications:** open the app from your home screen and tap **Turn on notifications**, then **Allow**. When a trade needs your OK (08:00–22:00 UK time), your phone gets a notification. Tap it, and the app opens on the trade with **Approve** and **Reject** buttons. You also get a notification when the bot buys or sells.
+4. **Turn on notifications:** open the app from your home screen and tap **Turn on notifications**, then **Allow**. The bot trades on its own, and your phone gets a notification every time it buys or sells. If you turn on *Ask me before trading during the day* in Settings, you also get a notification when a trade needs your OK. Tap it, and the app opens on the trade with **Approve** and **Reject** buttons.
    - **iPhone:** notifications only work after you add the app to your home screen and open it from there (iOS 16.4 or newer).
    - **Android:** works straight from Chrome too.
    - You can turn them on for several devices (phone and laptop). Settings → Notifications has **Send a test**.

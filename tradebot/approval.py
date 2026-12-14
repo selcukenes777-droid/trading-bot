@@ -227,5 +227,7 @@ def needs_permission(cfg: ApprovalConfig, now: datetime) -> bool | None:
     if cfg.method == "none":
         return False
     if is_daytime(cfg, now):
+        if not cfg.ask_during_day:
+            return False  # fully automatic
         return True
     return False if cfg.trade_at_night else None

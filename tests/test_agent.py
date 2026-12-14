@@ -8,8 +8,9 @@ from tradebot.broker import CoinbaseBroker, PaperBroker
 from tradebot.config import Config, load_config
 
 
-def make_agent(tmp_path, approver=None, market=None, **overrides):
+def make_agent(tmp_path, approver=None, market=None, ask=False, **overrides):
     cfg = Config(state_dir=str(tmp_path))
+    cfg.approval.ask_during_day = ask
     cfg.simulation.seed = 1
     # Generous drift so the synthetic BTC trade passes the checks in tests.
     cfg.simulation.news_drift_bps_per_hour = 40
@@ -32,16 +33,23 @@ def test_night_trade_buys_best_positive_coin_without_asking(tmp_path):
 
 def test_daytime_asks_and_respects_no(tmp_path):
     approver = FakeApprover(answer=False)
-    agent = make_agent(tmp_path, approver)
+    agent = make_agent(tmp_path, approver, ask=True)
     agent.run_cycle(DAY)
     assert len(approver.asked) == 1 and "5,000 simulated scenarios" in approver.asked[0]
     assert agent.state.positions == {}
 
 
 def test_daytime_approved_trades(tmp_path):
-    agent = make_agent(tmp_path, FakeApprover(answer=True))
+    agent = make_agent(tmp_path, FakeApprover(answer=True), ask=True)
     agent.run_cycle(DAY)
     assert "BTC" in agent.state.positions
+
+
+def test_fully_automatic_by_default_during_day(tmp_path):
+    approver = FakeApprover(answer=False)
+    agent = make_agent(tmp_path, approver)
+    agent.run_cycle(DAY)
+    assert approver.asked == [] and "BTC" in agent.state.positions
 
 
 def test_stop_loss_exit_and_daily_limit(tmp_path):

@@ -73,7 +73,8 @@ def test_status_shows_positions(app):
 
 
 def test_approve_from_app(app):
-    call, agent, _ = app
+    call, agent, cfg = app
+    cfg.approval.ask_during_day = True
     t = threading.Thread(target=agent.run_cycle, args=(DAY,))
     t.start()
     for _ in range(50):
