@@ -53,7 +53,9 @@ def simulate(
     trail_pct: float = 0.0,
     setup_starts: np.ndarray | None = None,
     seed: int | None = None,
+    side: str = "long",
 ) -> SimResult:
+    """side="short" bets on a fall: profit when the price goes down (paper trading only)."""
     rng = np.random.default_rng(seed)
     rets = log_returns(closes)
     # Remove the historical trend so the sim does not just extrapolate the last
@@ -77,19 +79,27 @@ def simulate(
         idx = (starts[:, :, None] + np.arange(block_size)[None, None, :]).reshape(scenarios, -1)[:, :horizon_hours]
     paths = np.cumsum(rets[idx], axis=1)  # log price relative to entry
 
-    tp = np.log1p(take_profit_pct / 100)
-    sl = np.log1p(-stop_loss_pct / 100)
-    hit_tp = paths >= tp
-    hit_sl = paths <= sl
+    short = side == "short"
+    if short:  # take profit when the price falls, stop loss when it rises
+        hit_tp = paths <= np.log(max(1e-9, 1 - take_profit_pct / 100))
+        hit_sl = paths >= np.log1p(stop_loss_pct / 100)
+    else:
+        hit_tp = paths >= np.log1p(take_profit_pct / 100)
+        hit_sl = paths <= np.log1p(-stop_loss_pct / 100)
     big = horizon_hours + 1
     first_tp = np.where(hit_tp.any(axis=1), hit_tp.argmax(axis=1), big)
     first_sl = np.where(hit_sl.any(axis=1), hit_sl.argmax(axis=1), big)
 
     if trail_pct > 0:
         # Trailing stop: once up trail_start_pct, sell if it falls trail_pct from its peak.
-        peak = np.maximum.accumulate(paths, axis=1)
-        armed = peak >= np.log1p(trail_start_pct / 100)
-        hit_tr = armed & (paths <= peak + np.log1p(-trail_pct / 100))
+        if short:  # once down trail_start_pct, cover if it bounces trail_pct from its low
+            low = np.minimum.accumulate(paths, axis=1)
+            armed = low <= np.log1p(-trail_start_pct / 100)
+            hit_tr = armed & (paths >= low + np.log1p(trail_pct / 100))
+        else:
+            peak = np.maximum.accumulate(paths, axis=1)
+            armed = peak >= np.log1p(trail_start_pct / 100)
+            hit_tr = armed & (paths <= peak + np.log1p(-trail_pct / 100))
         first_tr = np.where(hit_tr.any(axis=1), hit_tr.argmax(axis=1), big)
         tr_first = (first_tr < first_tp) & (first_tr < first_sl)
         first_tp = np.where(tr_first, big, first_tp)
@@ -113,7 +123,10 @@ def simulate(
 
     fee = fee_pct_per_side / 100
     gross = np.exp(exit_log)
-    net = gross * (1 - fee) / (1 + fee) - 1  # buy with fee, sell with fee
+    if short:  # value of a short = stake + (entry - exit) * size, minus fees both sides
+        net = ((2 - gross) - gross * fee) / (1 + fee) - 1
+    else:
+        net = gross * (1 - fee) / (1 + fee) - 1  # buy with fee, sell with fee
     net_pct = net * 100
 
     worst = np.sort(net_pct)[: max(1, scenarios // 20)]

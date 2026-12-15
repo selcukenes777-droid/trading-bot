@@ -47,6 +47,12 @@ class PaperBroker:
         fees = gross * self.fee
         return Fill(f"paper-{uuid.uuid4().hex[:12]}", size, price, gross - fees, fees)
 
+    def cover(self, product_id: str, size: float, entry_price: float) -> Fill:
+        """Close a paper short: keep the stake plus (entry - now) per coin, minus the fee."""
+        price = self.price(product_id)
+        fees = size * price * self.fee
+        return Fill(f"paper-{uuid.uuid4().hex[:12]}", size, price, size * (2 * entry_price - price) - fees, fees)
+
 
 class CoinbaseBroker:
     """Real orders through the official Coinbase Advanced Trade API.

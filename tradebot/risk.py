@@ -23,7 +23,14 @@ class Position:
     opened_at: str
     expires_at: str
     order_id: str
-    peak_price: float | None = None  # highest price since buying (for the trailing stop)
+    peak_price: float | None = None  # best price so far (highest for a long, lowest for a short)
+    side: str = "long"  # "short" = bet on a fall (paper trading only)
+
+    def value(self, price: float, fee_pct: float) -> float:
+        """What the position would be worth if closed at this price, after the closing fee."""
+        if self.side == "short":
+            return self.size * (2 * self.entry_price - price) - self.size * price * fee_pct / 100
+        return self.size * price * (1 - fee_pct / 100)
 
 
 @dataclass
@@ -35,6 +42,7 @@ class ClosedTrade:
     reason: str
     opened_at: str
     closed_at: str
+    side: str = "long"
 
 
 @dataclass
@@ -92,7 +100,7 @@ class RiskManager:
         unrealized = 0.0
         for coin, p in self.state.positions.items():
             if coin in prices:
-                unrealized += min(0.0, p.size * prices[coin] - p.cost)
+                unrealized += min(0.0, p.value(prices[coin], 0.0) - p.cost)
         return max(0.0, -(self.realized_today(now) + unrealized))
 
     def block_reason(self, coin: str, now: datetime, prices: dict[str, float]) -> str | None:

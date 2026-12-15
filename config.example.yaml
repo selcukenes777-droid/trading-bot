@@ -31,6 +31,9 @@ chart:                 # read the price chart (RSI) as well as the news
   trail_pct: 3.0       # ...sell if it drops 3% from its highest point
   sell_on_spike: false # sell winners as soon as RSI spikes (backtest: better off)
 
+shorts:                # bet on price FALLS too (bad news, or the chart has spiked)
+  enabled: false       # paper mode only: Coinbase spot can't short and UK retail can't use crypto derivatives
+
 decision:
   min_prob_profit: 0.5
   min_expected_return_pct: 0.1

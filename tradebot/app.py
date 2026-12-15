@@ -108,7 +108,7 @@ class AppController:
             price = self._price(p.product_id)
             if price is not None:
                 prices[coin] = price
-            value = p.size * price if price is not None else None
+            value = p.value(price, 0.0) if price is not None else None
             positions.append({
                 **asdict(p),
                 "price": price,

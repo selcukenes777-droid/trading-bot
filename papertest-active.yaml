@@ -26,3 +26,6 @@ simulation:
 decision:
   min_prob_profit: 0.5
   min_expected_return_pct: 0.0
+
+shorts:
+  enabled: true   # also bets on falls (bad news or a price spike). Paper only.

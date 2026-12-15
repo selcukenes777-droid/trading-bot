@@ -34,6 +34,7 @@ class Candidate:
     price: float
     fail_reason: str | None = None
     chart: "ChartView | None" = None
+    side: str = "long"  # "short" = bet on a fall (paper only)
 
     @property
     def passes(self) -> bool:
@@ -88,11 +89,20 @@ class Agent:
                 continue
             prices[coin] = price
             ch = self.cfg.chart
-            if pos.peak_price is None or price > pos.peak_price:
-                pos.peak_price = price
+            short = pos.side == "short"
+            if pos.peak_price is None or (price < pos.peak_price if short else price > pos.peak_price):
+                pos.peak_price = price  # best price so far: lowest for a short, highest for a long
                 self._save()
             reason = None
-            if price >= pos.take_profit_price:
+            if short:
+                if price <= pos.take_profit_price:
+                    reason = "take-profit"
+                elif price >= pos.stop_loss_price:
+                    reason = "stop-loss"
+                elif (ch.enabled and pos.peak_price <= pos.entry_price * (1 - ch.trail_start_pct / 100)
+                      and price >= pos.peak_price * (1 + ch.trail_pct / 100)):
+                    reason = "trailing stop (closed near the low)"
+            elif price >= pos.take_profit_price:
                 reason = "take-profit"
             elif price <= pos.stop_loss_price:
                 reason = "stop-loss"
@@ -112,17 +122,20 @@ class Agent:
             pos = self.state.positions.get(coin)
             if pos is None:  # already sold (e.g. from the app)
                 return None
-            fill = self.broker.sell(pos.product_id, pos.size)
+            if pos.side == "short":
+                fill = self.broker.cover(pos.product_id, pos.size, pos.entry_price)
+            else:
+                fill = self.broker.sell(pos.product_id, pos.size)
             trade = ClosedTrade(
                 coin=coin, cost=pos.cost, proceeds=fill.quote, pnl=fill.quote - pos.cost,
-                reason=reason, opened_at=pos.opened_at, closed_at=now.isoformat(),
+                reason=reason, opened_at=pos.opened_at, closed_at=now.isoformat(), side=pos.side,
             )
             self.state.closed.append(trade)
             del self.state.positions[coin]
             self._save()
         self._journal("sell", **asdict(trade), price=fill.price, order_id=fill.order_id)
         self._notify(
-            f"[{self.cfg.mode.upper()}] SOLD {coin} ({reason}) at {fill.price:,.4f}. "
+            f"[{self.cfg.mode.upper()}] {'CLOSED SHORT' if pos.side == 'short' else 'SOLD'} {coin} ({reason}) at {fill.price:,.4f}. "
             f"P/L {trade.pnl:+.2f} {self.cfg.quote_currency}"
         )
         return trade
@@ -133,6 +146,8 @@ class Agent:
         if not (ch.enabled and ch.sell_on_spike):
             return
         for coin, pos in list(self.state.positions.items()):
+            if pos.side == "short":
+                continue
             price = prices.get(coin)
             if price is None or price < pos.entry_price * (1 + 2 * fee / 100):
                 continue  # only sell into strength when it's a profit after fees
@@ -164,11 +179,13 @@ class Agent:
         ch = self.cfg.chart
         # Pick coins to check: clearly good news, or (if chart reading is on) a dip
         # without bad news. Never buy a coin whose price has just spiked.
-        picks: list[tuple[CoinSentiment, ChartView | None]] = []
+        shorts = self.cfg.shorts.enabled and self.cfg.mode == "paper"
+        picks: list[tuple[CoinSentiment, ChartView | None, str]] = []
         for coin in universe:
             cs = sentiments[coin]
             news_ok = cs.articles >= n.min_articles and cs.score >= n.min_sentiment
             news_bad = cs.articles > 0 and cs.score < 0
+            news_very_bad = cs.articles >= n.min_articles and cs.score <= -n.min_sentiment
             view = None
             if ch.enabled:
                 try:
@@ -176,18 +193,23 @@ class Agent:
                                       ch.rsi_period, ch.dip_rsi, ch.spike_rsi)
                 except Exception as exc:
                     log.debug("No chart for %s: %s", coin, exc)
-                    if not news_ok:
+                    if not (news_ok or (shorts and news_very_bad)):
                         continue
-                if view and view.setup == "spike":
-                    if news_ok:
-                        log.info("Skip %s: good news but price already spiked (RSI %.0f)", coin, view.rsi)
-                    continue
+            if shorts and ((view and view.setup == "spike" and not news_ok)
+                           or (news_very_bad and not (view and view.setup == "dip"))):
+                picks.append((cs, view, "short"))  # bet on a fall
+                continue
+            if view and view.setup == "spike":
+                if news_ok:
+                    log.info("Skip %s: good news but price already spiked (RSI %.0f)", coin, view.rsi)
+                continue
             if news_ok or (view and view.setup == "dip" and not news_bad):
-                picks.append((cs, view))
-        self.last_charts = {cs.coin: v for cs, v in picks if v}
-        log.info("Coins to check: %s", [(cs.coin, round(cs.score, 2), v.setup if v else "-") for cs, v in picks] or "none")
+                picks.append((cs, view, "long"))
+        self.last_charts = {cs.coin: v for cs, v, _ in picks if v}
+        log.info("Coins to check: %s",
+                 [(cs.coin, round(cs.score, 2), v.setup if v else "-", side) for cs, v, side in picks] or "none")
         cands: list[Candidate] = []
-        for cs, view in picks:
+        for cs, view, side in picks:
             pid = self.cfg.product_id(cs.coin)
             try:
                 closes = self.market.hourly_closes(pid, s.history_hours)
@@ -199,6 +221,10 @@ class Agent:
             setup_starts = None
             if view and view.setup == "dip":
                 setup_starts = similar_moments(closes[:-1], ch.rsi_period, ch.dip_rsi, s.horizon_hours)
+            elif view and view.setup == "spike":
+                setup_starts = similar_moments(closes[:-1], ch.rsi_period, ch.dip_rsi, s.horizon_hours,
+                                               spike_rsi=ch.spike_rsi)
+            news_drift = (min(cs.score, 0) if side == "short" else max(cs.score, 0)) * s.news_drift_bps_per_hour
             sim = simulate(
                 closes,
                 scenarios=s.scenarios,
@@ -207,14 +233,15 @@ class Agent:
                 take_profit_pct=s.take_profit_pct,
                 stop_loss_pct=s.stop_loss_pct,
                 fee_pct_per_side=s.fee_pct_per_side,
-                drift_per_hour=max(cs.score, 0) * s.news_drift_bps_per_hour / 10_000,
+                drift_per_hour=news_drift / 10_000,
                 trail_start_pct=ch.trail_start_pct if ch.enabled else 0,
                 trail_pct=ch.trail_pct if ch.enabled else 0,
                 setup_starts=setup_starts,
                 seed=s.seed,
+                side=side,
             )
             c = Candidate(cs.coin, pid, cs, sim, float(closes[-1]))
-            c.chart = view
+            c.chart, c.side = view, side
             if sim.prob_profit < d.min_prob_profit:
                 c.fail_reason = f"P(profit) {sim.prob_profit:.0%} < {d.min_prob_profit:.0%}"
             elif sim.expected_return_pct < d.min_expected_return_pct:
@@ -222,13 +249,13 @@ class Agent:
             elif sim.cvar95_pct < -d.max_cvar_pct:
                 c.fail_reason = f"worst-5% avg {sim.cvar95_pct:.2f}% beyond -{d.max_cvar_pct}%"
             matches = int(len(setup_starts)) if setup_starts is not None else 0
-            self._journal("simulated", coin=cs.coin, sentiment=cs.score, articles=cs.articles,
+            self._journal("simulated", coin=cs.coin, side=side, sentiment=cs.score, articles=cs.articles,
                           headlines=cs.headlines, sim=sim.to_dict(), passed=c.passes, reason=c.fail_reason,
                           rsi=round(view.rsi, 1) if view else None, setup=view.setup if view else None,
                           similar_moments=matches)
-            log.info("%s: news %+.2f, chart %s (RSI %s), %d scenarios%s: expected %+.2f%%, P(profit) %.0f%% -> %s",
-                     cs.coin, cs.score, view.setup if view else "-", f"{view.rsi:.0f}" if view else "-",
-                     sim.scenarios, f" from {matches} similar past dips" if matches >= 20 else "",
+            log.info("%s%s: news %+.2f, chart %s (RSI %s), %d scenarios%s: expected %+.2f%%, P(profit) %.0f%% -> %s",
+                     cs.coin, " SHORT" if side == "short" else "", cs.score, view.setup if view else "-", f"{view.rsi:.0f}" if view else "-",
+                     sim.scenarios, f" from {matches} similar past {view.setup}s" if matches >= 20 and view else "",
                      sim.expected_return_pct, sim.prob_profit * 100, "PASS" if c.passes else c.fail_reason)
             cands.append(c)
         # Most profitable first; ties broken by most likely.
@@ -238,7 +265,7 @@ class Agent:
     def _proposal_text(self, c: Candidate, amount: float) -> str:
         s, sim = self.cfg.simulation, c.sim
         return (
-            f"[{self.cfg.mode.upper()}] Proposed BUY {c.product_id}: {amount:.2f} {self.cfg.quote_currency} "
+            f"[{self.cfg.mode.upper()}] Proposed {'SHORT' if c.side == 'short' else 'BUY'} {c.product_id}: {amount:.2f} {self.cfg.quote_currency} "
             f"at ~{c.price:,.4f}\n"
             f"News score {c.sentiment.score:+.2f} from {c.sentiment.articles} articles, e.g.:\n  - "
             + "\n  - ".join(c.sentiment.headlines[:2])
@@ -288,20 +315,24 @@ class Agent:
 
     def _buy(self, c: Candidate, amount: float, now: datetime) -> Position:
         s = self.cfg.simulation
-        fill = self.broker.buy(c.product_id, amount)
+        short = c.side == "short"
+        if short and not hasattr(self.broker, "cover"):
+            raise RuntimeError("This broker can't short (paper trading only).")
+        fill = self.broker.buy(c.product_id, amount)  # paper: a short puts up the same stake
+        tp, sl = s.take_profit_pct / 100, s.stop_loss_pct / 100
         pos = Position(
             coin=c.coin, product_id=c.product_id, size=fill.size, entry_price=fill.price, cost=fill.quote,
-            take_profit_price=fill.price * (1 + s.take_profit_pct / 100),
-            stop_loss_price=fill.price * (1 - s.stop_loss_pct / 100),
+            take_profit_price=fill.price * ((1 - tp) if short else (1 + tp)),
+            stop_loss_price=fill.price * ((1 + sl) if short else (1 - sl)),
             opened_at=now.isoformat(), expires_at=(now + timedelta(hours=s.horizon_hours)).isoformat(),
-            order_id=fill.order_id,
+            order_id=fill.order_id, side=c.side,
         )
         with self.lock:
             self.state.positions[c.coin] = pos
             self._save()
-        self._journal("buy", **asdict(pos), sentiment=c.sentiment.score, sim=c.sim.to_dict())
+        self._journal("short" if short else "buy", **asdict(pos), sentiment=c.sentiment.score, sim=c.sim.to_dict())
         self._notify(
-            f"[{self.cfg.mode.upper()}] BOUGHT {c.coin}: {fill.size:.8f} at {fill.price:,.4f} "
+            f"[{self.cfg.mode.upper()}] {'SHORTED' if short else 'BOUGHT'} {c.coin}: {fill.size:.8f} at {fill.price:,.4f} "
             f"for {fill.quote:.2f} {self.cfg.quote_currency}. TP {pos.take_profit_price:,.4f}, "
             f"SL {pos.stop_loss_price:,.4f}"
         )

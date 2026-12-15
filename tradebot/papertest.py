@@ -36,7 +36,7 @@ def _recent_checks(agent: Agent, limit: int = 10) -> list[dict]:
         for line in agent.journal_path.read_text().splitlines()[-300:]:
             r = json.loads(line)
             if r.get("event") == "simulated":
-                out.append({"ts": r["ts"], "coin": r["coin"], "news": round(r["sentiment"], 2), "rsi": r.get("rsi"),
+                out.append({"ts": r["ts"], "coin": r["coin"], "side": r.get("side", "long"), "news": round(r["sentiment"], 2), "rsi": r.get("rsi"),
                             "setup": r.get("setup"), "exp": round(r["sim"]["expected_return_pct"], 2),
                             "prob": round(r["sim"]["prob_profit"], 3), "passed": r["passed"]})
     return out[-limit:][::-1]
@@ -53,16 +53,16 @@ def snapshot(agent: Agent, meta: dict, now: datetime) -> dict:
             price = agent.broker.price(p.product_id)
         except Exception:
             price = p.entry_price
-        val = p.size * price * (1 - cfg.simulation.fee_pct_per_side / 100)
+        val = p.value(price, cfg.simulation.fee_pct_per_side)
         unrealized += val - p.cost
-        open_rows.append({"coin": coin, "cost": round(p.cost, 2), "pnl": round(val - p.cost, 2), "opened_at": p.opened_at})
+        open_rows.append({"coin": coin, "side": p.side, "cost": round(p.cost, 2), "pnl": round(val - p.cost, 2), "opened_at": p.opened_at})
     sents = getattr(agent, "last_sentiments", {}) or {}
     return {
         "name": meta.get("name"), "start": start, "value": round(start + realized + unrealized, 2),
         "realized": round(realized, 2), "started_at": meta["started_at"], "days": meta["days"],
         "finished": bool(meta.get("finished")), "runs": meta.get("runs", 0), "checked_at": now.isoformat(),
         "open": open_rows,
-        "closed": [{"coin": c.coin, "cost": round(c.cost, 2), "pnl": round(c.pnl, 2), "reason": c.reason,
+        "closed": [{"coin": c.coin, "side": c.side, "cost": round(c.cost, 2), "pnl": round(c.pnl, 2), "reason": c.reason,
                     "opened_at": c.opened_at, "closed_at": c.closed_at} for c in st.closed],
         "news": [{"coin": c.coin, "score": round(c.score, 2), "articles": c.articles, "headline": (c.headlines or [""])[0][:140]}
                  for c in sorted(sents.values(), key=lambda c: -c.score) if c.articles],
@@ -86,9 +86,9 @@ def report(agent: Agent, meta: dict, now: datetime) -> str:
             price = agent.broker.price(p.product_id)
         except Exception:
             price = p.entry_price
-        value = p.size * price * (1 - cfg.simulation.fee_pct_per_side / 100)
+        value = p.value(price, cfg.simulation.fee_pct_per_side)
         unrealized += value - p.cost
-        open_rows.append(f"| {coin} | {money(p.cost)} | {signed(value - p.cost)} | {datetime.fromisoformat(p.opened_at).astimezone(tz):%a %H:%M} |")
+        open_rows.append(f"| {coin}{' (short)' if p.side == 'short' else ''} | {money(p.cost)} | {signed(value - p.cost)} | {datetime.fromisoformat(p.opened_at).astimezone(tz):%a %H:%M} |")
     value = start + realized + unrealized
     pl = value - start
     started = datetime.fromisoformat(meta["started_at"])
@@ -119,7 +119,7 @@ def report(agent: Agent, meta: dict, now: datetime) -> str:
     if st.closed:
         lines += ["## Closed trades", "", "| Coin | In | Result | Why | Sold |", "|---|---|---|---|---|"]
         for c in reversed(st.closed):
-            lines.append(f"| {c.coin} | {money(c.cost)} | {signed(c.pnl)} | {c.reason} | "
+            lines.append(f"| {c.coin}{' (short)' if c.side == 'short' else ''} | {money(c.cost)} | {signed(c.pnl)} | {c.reason} | "
                          f"{datetime.fromisoformat(c.closed_at).astimezone(tz):%a %H:%M} |")
         lines.append("")
     sents = getattr(agent, "last_sentiments", None)
@@ -144,9 +144,10 @@ def report(agent: Agent, meta: dict, now: datetime) -> str:
                   "| Time | Coin | News | Expected | Profit chance | Result |", "|---|---|---|---|---|---|"]
         for r in reversed(sims[-8:]):
             t = datetime.fromisoformat(r["ts"]).astimezone(tz)
-            lines.append(f"| {t:%a %H:%M} | {r['coin']} | {r['sentiment']:+.2f} ({r['articles']}) | "
+            short = r.get("side") == "short"
+            lines.append(f"| {t:%a %H:%M} | {r['coin']}{' (short)' if short else ''} | {r['sentiment']:+.2f} ({r['articles']}) | "
                          f"{r['sim']['expected_return_pct']:+.2f}% | {r['sim']['prob_profit']:.0%} | "
-                         f"{'bought' if r['passed'] else 'skipped'} |")
+                         f"{('shorted' if short else 'bought') if r['passed'] else 'skipped'} |")
         lines.append("")
     lines.append("_Paper trading: real Coinbase prices and real news, no real money. Fees of 0.6% per side are included._")
     return "\n".join(lines)

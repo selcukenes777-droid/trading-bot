@@ -71,6 +71,13 @@ class ChartConfig:
 
 
 @dataclass
+class ShortConfig:
+    # Shorts bet on a price FALL: on clearly bad news, or when the chart has spiked (RSI high).
+    # Paper trading only: Coinbase spot can't short, and UK retail can't use crypto derivatives.
+    enabled: bool = False
+
+
+@dataclass
 class DecisionConfig:
     min_prob_profit: float = 0.5  # share of the 5,000 scenarios that must end in profit
     min_expected_return_pct: float = 0.1  # after fees
@@ -115,6 +122,7 @@ class Config:
     news: NewsConfig = field(default_factory=NewsConfig)
     simulation: SimulationConfig = field(default_factory=SimulationConfig)
     chart: ChartConfig = field(default_factory=ChartConfig)
+    shorts: ShortConfig = field(default_factory=ShortConfig)
     decision: DecisionConfig = field(default_factory=DecisionConfig)
     risk: RiskConfig = field(default_factory=RiskConfig)
     approval: ApprovalConfig = field(default_factory=ApprovalConfig)
@@ -127,6 +135,8 @@ class Config:
             raise ValueError("coins must be 'auto' or a list of coins")
         if self.mode not in ("paper", "live"):
             raise ValueError("mode must be 'paper' or 'live'")
+        if self.shorts.enabled and self.mode == "live":
+            raise ValueError("shorts only work in paper mode (Coinbase spot can't short)")
         if self.approval.method not in ("console", "telegram", "app", "none"):
             raise ValueError("approval.method must be console, telegram, app or none")
         r = self.risk
