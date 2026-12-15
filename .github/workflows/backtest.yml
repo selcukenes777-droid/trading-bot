@@ -8,6 +8,9 @@ on:
       days:
         description: "Days of hourly prices to test on"
         default: "120"
+      side:
+        description: "long (buy dips) or short (bet on falls)"
+        default: "long"
 
 permissions:
   contents: read
@@ -23,4 +26,4 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: python tools/backtest.py --config papertest.yaml --days "${{ inputs.days }}"
+      - run: python tools/backtest.py --config papertest.yaml --days "${{ inputs.days }}" --side "${{ inputs.side }}"

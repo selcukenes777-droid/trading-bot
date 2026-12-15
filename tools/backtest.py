@@ -36,21 +36,36 @@ GRID = {
     "horizon_hours": [24, 72],
     "sell_on_spike": [True, False],
 }
+SHORT_GRID = {
+    "entry": ["spike", "turn"],  # short while RSI is high, or when it turns back down from high
+    "spike_rsi": [70, 75, 80],
+    "stop_loss_pct": [3.0, 6.0, 10.0],
+    "trail_start_pct": [2.0, 4.0],
+    "trail_pct": [1.5, 3.0],
+    "horizon_hours": [24, 72],
+    "cover_on_dip": [True, False],
+}
 CURRENT = {"entry": "dip", "dip_rsi": 35, "stop_loss_pct": 2.5, "trail_start_pct": 2.0,
            "trail_pct": 1.5, "horizon_hours": 24, "sell_on_spike": True}
 
 
-def trades_for(closes, rsi, s, *, lo, hi, tp_pct, fee_pct, spike_rsi, cooldown):
-    """Net % return of each trade the rules would make between hours lo and hi."""
+def trades_for(closes, rsi, s, *, lo, hi, tp_pct, fee_pct, spike_rsi, cooldown, dip_rsi=30):
+    """Net % return of each trade the rules would make between hours lo and hi.
+
+    Long settings have "dip_rsi"; short settings have "spike_rsi" (bet on a fall)."""
     out = []
     i = max(lo, 1)
     fee = 2 * fee_pct / 100
+    short = "spike_rsi" in s
     while i < hi - 1:
         r, prev = rsi[i], rsi[i - 1]
         if np.isnan(r) or np.isnan(prev):
             i += 1
             continue
-        go = r <= s["dip_rsi"] if s["entry"] == "dip" else (prev <= s["dip_rsi"] < r)
+        if short:
+            go = r >= s["spike_rsi"] if s["entry"] == "spike" else (prev >= s["spike_rsi"] > r)
+        else:
+            go = r <= s["dip_rsi"] if s["entry"] == "dip" else (prev <= s["dip_rsi"] < r)
         if not go:
             i += 1
             continue
@@ -59,13 +74,16 @@ def trades_for(closes, rsi, s, *, lo, hi, tp_pct, fee_pct, spike_rsi, cooldown):
         path = closes[i + 1:end + 1] / entry
         if len(path) == 0:
             break
-        peak = np.maximum.accumulate(path)
-        hit = (path >= 1 + tp_pct / 100) | (path <= 1 - s["stop_loss_pct"] / 100)
-        hit |= (peak >= 1 + s["trail_start_pct"] / 100) & (path <= peak * (1 - s["trail_pct"] / 100))
-        if s["sell_on_spike"]:
-            hit |= (rsi[i + 1:end + 1] >= spike_rsi) & (path >= 1 + fee)
+        gain = (1 - path) if short else (path - 1)  # gross gain as a fraction
+        best = np.maximum.accumulate(gain)
+        hit = (gain >= tp_pct / 100) | (gain <= -s["stop_loss_pct"] / 100)
+        hit |= (best >= s["trail_start_pct"] / 100) & (gain <= best - s["trail_pct"] / 100 * (1 + best))
+        if short and s["cover_on_dip"]:
+            hit |= (rsi[i + 1:end + 1] <= dip_rsi) & (gain >= fee)
+        if not short and s["sell_on_spike"]:
+            hit |= (rsi[i + 1:end + 1] >= spike_rsi) & (gain >= fee)
         k = int(np.argmax(hit)) if hit.any() else len(path) - 1
-        out.append((path[k] * (1 - fee_pct / 100) / (1 + fee_pct / 100) - 1) * 100)
+        out.append((gain[k] - fee) * 100)
         i = i + 1 + k + cooldown
     return out
 
@@ -85,7 +103,7 @@ def evaluate(data, s, part, cfg):
         lo, hi = (0, cut) if part == "train" else (cut, len(closes))
         rets += trades_for(closes, rsi, s, lo=lo, hi=hi, tp_pct=cfg.simulation.take_profit_pct,
                            fee_pct=cfg.simulation.fee_pct_per_side, spike_rsi=cfg.chart.spike_rsi,
-                           cooldown=int(cfg.risk.cooldown_hours))
+                           cooldown=int(cfg.risk.cooldown_hours), dip_rsi=cfg.chart.dip_rsi)
     return summarize(rets)
 
 
@@ -94,6 +112,7 @@ def main(argv=None):
     ap.add_argument("--config", default="papertest.yaml")
     ap.add_argument("--days", type=int, default=120)
     ap.add_argument("--take-profit", type=float, default=50.0)
+    ap.add_argument("--side", choices=["long", "short"], default="long")
     args = ap.parse_args(argv)
     cfg = load_config(args.config)
     cfg.simulation.take_profit_pct = args.take_profit
@@ -115,22 +134,26 @@ def main(argv=None):
         hold.append((closes[-1] / closes[cut] - 1) * 100)
 
     results = []
-    for combo in itertools.product(*GRID.values()):
-        s = dict(zip(GRID, combo))
+    grid = SHORT_GRID if args.side == "short" else GRID
+    for combo in itertools.product(*grid.values()):
+        s = dict(zip(grid, combo))
         results.append({"settings": s, "train": evaluate(data, s, "train", cfg)})
     ok = [r for r in results if r["train"]["trades"] >= 30]
     ok.sort(key=lambda r: r["train"]["avg_pct"], reverse=True)
     top = ok[:5]
     for r in top:
         r["test"] = evaluate(data, r["settings"], "test", cfg)
-    current = {"settings": CURRENT, "train": evaluate(data, CURRENT, "train", cfg),
-               "test": evaluate(data, CURRENT, "test", cfg)}
+    base = CURRENT if args.side == "long" else {"entry": "spike", "spike_rsi": 70, "stop_loss_pct": 10.0,
+                                                 "trail_start_pct": 4.0, "trail_pct": 3.0, "horizon_hours": 72,
+                                                 "cover_on_dip": False}
+    current = {"settings": base, "train": evaluate(data, base, "train", cfg),
+               "test": evaluate(data, base, "test", cfg)}
     report = {"coins": len(data), "days": args.days, "take_profit_pct": args.take_profit,
               "hold_test_avg_pct": round(float(np.mean(hold)), 2) if hold else 0.0,
-              "current": current, "best": top}
+              "side": args.side, "current": current, "best": top}
     print("BACKTEST_JSON " + json.dumps(report))
 
-    lines = [f"## Backtest: {len(data)} coins, {args.days} days, take profit {args.take_profit}%",
+    lines = [f"## Backtest ({args.side}s): {len(data)} coins, {args.days} days, take profit {args.take_profit}%",
              "Settings picked on the older 60% of the data, then checked on the newer 40%.",
              f"Just holding every coin through the newer 40%: {report['hold_test_avg_pct']:+.2f}% on average.", "",
              "| Settings | Older data: trades, win rate, avg per trade | Newer data: trades, win rate, avg per trade |",
