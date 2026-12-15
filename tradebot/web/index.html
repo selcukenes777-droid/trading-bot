@@ -291,6 +291,7 @@ const LABELS = {
   "chart.sell_on_spike": ["Sell winners when RSI spikes", ""],
   "decision.min_prob_profit": ["Min chance of profit (0–1)", "Share of the 5,000 scenarios that must end in profit"],
   "decision.min_expected_return_pct": ["Min expected return %", "After fees"],
+  "decision.max_cvar_pct": ["Max loss in the worst 5% of scenarios %", "Keep above the stop loss"],
 };
 let settings = {};
 async function renderSettings() {

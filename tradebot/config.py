@@ -74,7 +74,7 @@ class ChartConfig:
 class DecisionConfig:
     min_prob_profit: float = 0.5  # share of the 5,000 scenarios that must end in profit
     min_expected_return_pct: float = 0.1  # after fees
-    max_cvar_pct: float = 4.0  # average loss in the worst 5% of scenarios
+    max_cvar_pct: float = 15.0  # average loss in the worst 5% of scenarios (10% stop + gaps)
 
 
 @dataclass
@@ -204,6 +204,7 @@ EDITABLE: dict[str, type] = {
     "simulation.horizon_hours": int,
     "decision.min_prob_profit": float,
     "decision.min_expected_return_pct": float,
+    "decision.max_cvar_pct": float,
 }
 
 

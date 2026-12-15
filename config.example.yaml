@@ -34,7 +34,7 @@ chart:                 # read the price chart (RSI) as well as the news
 decision:
   min_prob_profit: 0.5
   min_expected_return_pct: 0.1
-  max_cvar_pct: 4.0
+  max_cvar_pct: 15.0  # fits the 10% stop loss (prices can gap past it)
 
 risk:                  # TODO enes: set your real numbers
   budget: 300          # total money the bot may have in trades at once
